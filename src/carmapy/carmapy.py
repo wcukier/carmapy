@@ -507,7 +507,8 @@ class Carma:
                           group: Union[str, "Group"],
                           gas: Union[str, "Gas"],
                           nu: int,
-                          xref: Optional[float] = None) -> "Depletion":
+                          xref: Optional[float] = None,
+                          desorption: Optional[float] = None) -> "Depletion":
         """Adds a secondary reactant of a condensate: ``nu`` moles of ``gas``
         are consumed per mole of ``group`` condensed, without ``gas`` driving
         the growth rate. 
@@ -522,6 +523,8 @@ class Carma:
         nu : int
             Moles of ``gas`` consumed per mole of condensate.
         xref : float, optional
+            See :class:`Depletion`.
+        desorption : float, optional
             See :class:`Depletion`.
 
         Returns
@@ -539,7 +542,7 @@ class Carma:
             raise ValueError(f"{gas.name} is the key gas of {group.name}; its "
                              "depletion is set by the group's stofact")
 
-        depletion = Depletion(group, gas, nu, xref=xref)
+        depletion = Depletion(group, gas, nu, xref=xref, desorption=desorption)
         self.depletions.append(depletion)
         return depletion
 
@@ -1598,10 +1601,12 @@ class Carma:
         # LLM-GENERATED — UNVERIFIED (tier: simulation)
         # Remove this line only after completing the checks in Assistant/POLICY.md §2.
         with open(os.path.join(path, io["depletion_file"]), "w+") as f:
-            f.write("igroup\tigas\tnu\txref\n")
+            f.write("igroup\tigas\tnu\txref\tdesorption\n")
             for d in self.depletions:
+                desorption = (d.desorption if d.desorption is not None
+                              else d.group.desorption_energy(d.gas.name))
                 f.write(f"{d.group.igroup}\t {d.gas.igas}\t {d.nu}\t "
-                        f"{self._depletion_xref(d):.10e}\n")
+                        f"{self._depletion_xref(d):.10e}\t {desorption:<.18e}\n")
         
         with open (os.path.join(path, io["coag_file"]), "w+") as f:
             f.write("igroup\n")
@@ -2042,17 +2047,25 @@ class Depletion:
         scales with this gas's abundance relative to the reference.  By
         default None, in which case ``Carma.run`` uses the gas's
         bottom-boundary abundance.
+    desorption : float, optional
+        Desorption energy [eV] of ``gas`` adsorbed on the group's seed
+        particles.  By default None, in which case ``Carma.run`` uses
+        ``group.desorption_energy(gas.name)``.
     """
     def __init__(self, group: "Group", gas: "Gas", nu: int,
-                 xref: Optional[float] = None) -> None:
+                 xref: Optional[float] = None,
+                 desorption: Optional[float] = None) -> None:
         if nu <= 0:
             raise ValueError(f"nu must be positive, got {nu}")
         if xref is not None and xref <= 0:
             raise ValueError(f"xref must be positive, got {xref}")
+        if desorption is not None and desorption < 0:
+            raise ValueError(f"desorption must be non-negative, got {desorption}")
         self.group = group
         self.gas = gas
         self.nu = nu
         self.xref = xref
+        self.desorption = desorption
 
 
 class Group:
@@ -2123,6 +2136,13 @@ class Group:
        ``{"Mg": 2, "SiO": 1}`` for Mg2SiO4); its other gases become secondary
        depletions.
 
+    7. ``desorption`` is the desorption energy of a gas adsorbed on the group's
+       seed particles, used in heterogeneous nucleation.  A number applies to
+       every gas the group consumes; a dict gives it per gas (ie
+       ``{"Mg": 0.5, "SiO": 1.0}``).  A gas with no value, or a negative one,
+       gets half the latent heat of evaporation (note 4) per molecule of that
+       gas (see ``desorption_energy``).
+
     References
     ----------
     .. [1] Helling, C., & Woitke, P. 2006, Astronomy and Astrophysics, 
@@ -2165,8 +2185,8 @@ class Group:
     lat_heat_e: float = -1
     """ Latent heat of evaporation, if not provided derived from other inputs (see note 4) """
 
-    desorption: float = -1
-    """ Desorption energy [eV]; if negative, half the latent heat of evaporation per molecule of the gas (see ``desorption_energy``) """
+    desorption: Union[float, dict[str, float]] = -1
+    """ Desorption energy [eV] of each gas on the group's seed (see note 7) """
 
     stofact: Union[int, dict[str, int]]
     """ Moles of gas consumed per mole of condensate, for the key gas only or per gas (see note 6) """
@@ -2239,6 +2259,13 @@ class Group:
         if isinstance(self.stofact, dict) and gas.name not in self.stofact:
             raise ValueError(f"{name}: stofact {self.stofact} does not "
                              f"include the key gas {gas.name}")
+        if isinstance(self.desorption, dict):
+            consumed = (set(self.stofact) if isinstance(self.stofact, dict)
+                        else {gas.name})
+            unknown = set(self.desorption) - consumed
+            if unknown:
+                raise ValueError(f"{name}: desorption given for {sorted(unknown)}, "
+                                 f"which the group does not consume")
 
     # LLM-GENERATED — UNVERIFIED (tier: simulation)
     # Remove this banner only after completing the checks in Assistant/POLICY.md §2.
@@ -2252,15 +2279,43 @@ class Group:
 
     # LLM-GENERATED — UNVERIFIED (tier: simulation)
     # Remove this banner only after completing the checks in Assistant/POLICY.md §2.
-    def desorption_energy(self) -> float:
-        """Desorption energy written to groups.txt [eV]: ``desorption`` if it
-        is non-negative, otherwise half the latent heat of evaporation (note 4)
-        per molecule of the gas."""
-        if self.desorption >= 0:
-            return self.desorption
+    def desorption_energy(self, gas_name: Optional[str] = None) -> float:
+        """Desorption energy [eV] of a gas the group consumes, adsorbed on the
+        group's seed particles (see note 7).
+
+        Parameters
+        ----------
+        gas_name : str, optional
+            The gas; by default the group's growth gas.
+
+        Returns
+        -------
+        float
+            ``desorption`` for that gas if it is non-negative, otherwise half
+            the latent heat of evaporation (note 4) per molecule of that gas.
+            The latent heat per mole of condensate is
+            ``nu_g * M_g * lat_heat_e`` for growth gas g, so the default for
+            gas j is that divided by ``2 * nu_j * N_A``.
+        """
+        if not isinstance(self.desorption, dict):
+            energy = self.desorption
+        else:
+            energy = self.desorption.get(gas_name if gas_name is not None
+                                         else self.gas.name, -1)
+        if energy >= 0:
+            return energy
+
+        if gas_name is None:
+            gas_name = self.gas.name
+
+        # nu_g / nu_j: growth-gas molecules per molecule of gas j consumed
+        if gas_name == self.gas.name:
+            ratio = 1.0
+        else:
+            ratio = self.nu_key / self.stofact[gas_name]
         if self.lat_heat_e > 0:
-            return 0.5 * self.lat_heat_e * self.gas.wtmol_dif / AVG / EV2ERG
-        return 0.5 * self.vp_tcoeff * np.log(10) * RGAS / AVG / EV2ERG
+            return 0.5 * self.lat_heat_e * self.gas.wtmol_dif * ratio / AVG / EV2ERG
+        return 0.5 * self.vp_tcoeff * np.log(10) * RGAS * ratio / AVG / EV2ERG
 
 
     

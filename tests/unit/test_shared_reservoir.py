@@ -80,7 +80,7 @@ def test_growth_and_depletions_follow_stofact():
 @pytest.mark.unit
 def test_input_files_split_growth_and_depletion(tmp_path):
     """growth.txt carries (ielem, igas) per key pathway and depletion.txt
-    (igroup, igas, nu, xref) per secondary reactant."""
+    (igroup, igas, nu, xref, desorption) per secondary reactant."""
     import f90nml
 
     c = _silicate_carma(str(tmp_path / "silicates"))
@@ -98,7 +98,7 @@ def test_input_files_split_growth_and_depletion(tmp_path):
     assert len({int(r[0]) for r in growth}) == 4
 
     header, depletion = rows("depletion.txt")
-    assert header == ["igroup", "igas", "nu", "xref"]
+    assert header == ["igroup", "igas", "nu", "xref", "desorption"]
     assert sorted(int(r[2]) for r in depletion) == [1, 1]
     # Each secondary row carries its gas's bottom abundance as a mass mixing
     # ratio (nmr 1e-5 in this deck).
@@ -257,3 +257,40 @@ def test_stofact_int_or_dict():
         c.add_hom_group("Fe", 1e-8, stofact={"Mg": 1})
     with pytest.raises(ValueError):
         c.add_hom_group("Fe", 1e-8, stofact=0)
+
+
+@pytest.mark.unit
+def test_desorption_per_gas(tmp_path):
+    """The default desorption energy is half the latent heat per molecule of
+    each gas: for Mg2SiO4 (2 Mg, 1 SiO) the SiO value is twice the Mg value.
+    A number applies to every gas, a dict per gas, and each depletion.txt row
+    carries the energy of its gas."""
+    c = _silicate_carma(str(tmp_path / "silicates"))
+    fo = c.groups["Mg2SiO4 on TiO2"]
+
+    e_mg, e_sio = fo.desorption_energy("Mg"), fo.desorption_energy("SiO")
+    assert fo.desorption_energy() == e_mg
+    assert e_sio == pytest.approx(2 * e_mg, rel=1e-12)
+
+    fo.desorption = 0.5
+    assert fo.desorption_energy("Mg") == fo.desorption_energy("SiO") == 0.5
+
+    fo.desorption = {"SiO": 1.2}
+    assert fo.desorption_energy("SiO") == 1.2
+    assert fo.desorption_energy("Mg") == pytest.approx(e_mg, rel=1e-12)
+
+    with patch("subprocess.Popen", _mock_popen()), patch("shutil.copy"):
+        c.run(suppress_output=True)
+    with open(os.path.join(c.name, "inputs", "depletion.txt")) as f:
+        f.readline()
+        rows = [line.split() for line in f if line.strip()]
+    by_pair = {(int(r[0]), int(r[1])): float(r[4]) for r in rows}
+    assert by_pair[(fo.igroup, c.gases["SiO"].igas)] == pytest.approx(1.2)
+
+
+@pytest.mark.unit
+def test_desorption_for_unconsumed_gas_rejected():
+    c = Carma("_t")
+    c.add_hom_group("TiO2", 1e-8)
+    with pytest.raises(ValueError, match="does not consume"):
+        c.add_het_group("Mg2SiO4", "TiO2", 1e-8, desorption={"Fe": 1.0})

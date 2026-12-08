@@ -202,10 +202,13 @@ def load_carma(path: str, restart: int =0) -> Carma:
         with open(depletion_path) as f:
             f.readline()
             for line in f:
-                igroup, igas, nu, xref = shlex.split(line[:-1])
+                fields = shlex.split(line[:-1])
+                igroup, igas, nu, xref = fields[:4]
+                desorption = float(fields[4]) if len(fields) > 4 else None
                 group = list(carma.groups.values())[int(igroup)-1]
                 gas = carma.gases[list(carma.gases.keys())[int(igas)-1]]
-                carma.depletions.append(Depletion(group, gas, int(nu), float(xref)))
+                carma.depletions.append(Depletion(group, gas, int(nu), float(xref),
+                                                  desorption=desorption))
             
     with open(os.path.join(path, io["coag_file"])) as f:
         f.readline()

@@ -45,6 +45,7 @@ subroutine test_day()
   integer   :: imaxntsubsteps_cap
   integer   :: iimplicit_gas
   real(kind=f) :: xref_dep
+  real(kind=f) :: desorption_dep
   integer   :: iminsubsteps
   real(kind=f) :: implicit_trigger
   ! Growth sticking coefficient on liquid/non-ice particles (CARMA gstickl).
@@ -592,7 +593,6 @@ subroutine test_day()
       wtmol_core=grp_wtmol_core(i), is_type3=grp_is_type3(i), &
       surften_slope=grp_surften_slope(i), vp_metcoeff=grp_vp_metcoeff(i), &
       vp_logpcoeff=grp_vp_logpcoeff(i), lat_heat_e=grp_lat_heat_e(i), &
-      desorption=grp_desorption(i), &
       do_vtran=.TRUE., is_sulfate=.FALSE., &
       qext=grp_qext(:,:,i), ssa=grp_ssa(:,:,i), asym=grp_asym(:,:,i))
 
@@ -703,10 +703,11 @@ subroutine test_day()
   enddo
   close(10)
 
-  ! The groups file gives the key gas's stoichiometric factor.
+  ! The groups file gives the growth gas's stoichiometric factor and desorption energy.
   do igroup = 1, NGROUP
     if (grpgas(igroup) == 0) cycle
-    call CARMA_AddGasDepletion(carma, igroup, grpgas(igroup), grp_stofact(igroup), rc)
+    call CARMA_AddGasDepletion(carma, igroup, grpgas(igroup), grp_stofact(igroup), rc, &
+      desorption=grp_desorption(igroup))
     if (rc < 0) stop "    *** FAILED CARMA_AddGasDepletion ***"
   enddo
 
@@ -716,9 +717,10 @@ subroutine test_day()
     open(10, file=depletion_file)
     read(10, *)
     do i = 1, NDEPLETION
-      read(10, *) igroup, igas, nu_dep, xref_dep
+      read(10, *) igroup, igas, nu_dep, xref_dep, desorption_dep
 
-      call CARMA_AddGasDepletion(carma, igroup, igas, nu_dep, rc, xref=xref_dep)
+      call CARMA_AddGasDepletion(carma, igroup, igas, nu_dep, rc, xref=xref_dep, &
+        desorption=desorption_dep)
       if (rc < 0) stop "    *** FAILED CARMA_AddGasDepletion ***"
     enddo
     close(10)
