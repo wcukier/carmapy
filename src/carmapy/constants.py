@@ -244,6 +244,8 @@ COLDIA_CO =  3.86e-8  # Ramos-Estrada M. et al. Latin Am Appl Res. 34, 41-47, 20
 
 
 RGAS = 8.31430e+07 # Define universal gas constant [ erg / deg_K / mole ]
+AVG = 6.02252e+23 # Avogadro's number [ molecules / mole ]
+EV2ERG = 1.6e-12 # Electron volt [ erg ]
 
 
 

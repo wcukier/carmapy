@@ -129,13 +129,13 @@ class Carma:
     """ The name of the directory the carma object is saved / loaded from """
 
     idiag: int
-    """ 1 to write the solver diagnostics failures_<name>.txt and the large full-precision dump fullprec_<name>.txt (default 0) """
+    """ 1 to write the solver diagnostics  (default 0) """
 
     iappend: int
     """ 1 if and only if a restarted run should add to existing files (default 0)"""
 
     t_evolves: bool
-    """ True if T/P change between timesteps, so transport and growth coefficients are recomputed each step (Default False) """
+    """ True if T/P change between timesteps (Default False) """
 
     groups: dict[str, "Group"]
     """ Dictionary of group objects indexed by group name used in the sim """
@@ -144,7 +144,7 @@ class Carma:
     """ List of the microphysical growth pathways enabled in the sim """
 
     depletions: list["Depletion"]
-    """ List of the secondary gases condensates consume without them driving growth """
+    """ List of the secondary gases condensates consume """
 
     elems: dict[str, "Element"]
     """ Dictionary of the element objects indexed by elem name used in the sim """
@@ -1341,7 +1341,13 @@ class Carma:
         depletion.txt: ``d.xref`` if given, otherwise the gas's bottom-boundary
         abundance (``bot_conc`` when set, else the deepest ``nmr``) as a
         placeholder for the abundance assumed by the condensate's
-        vapor-pressure fit, and 0 (no scaling) if neither is set.
+        vapor-pressure fit.
+
+        Raises
+        ------
+        ValueError
+            If ``d.xref`` is not given and the gas has no positive
+            bottom-boundary abundance.
         """
         if d.xref is not None:
             return float(d.xref)
@@ -1349,7 +1355,8 @@ class Carma:
         if nmr is None or nmr <= 0:
             nmr = d.gas.nmr[0] if np.ndim(d.gas.nmr) > 0 else d.gas.nmr
         if nmr is None or nmr <= 0:
-            return 0.0
+            raise ValueError(f"{d.gas.name} depletion by {d.group.name} needs an "
+                             "xref or a positive bottom-boundary abundance")
         return float(nmr) * d.gas.wtmol_dif / self.wt_mol
 
     def run(self,
@@ -1536,7 +1543,7 @@ class Carma:
                         f'{group.vp_metcoeff:<.18e}\t'
                         f'{group.vp_logpcoeff:<.18e}\t'
                         f'{group.lat_heat_e:<.18e}\t'
-                        f'{group.desorption:<.18e}\t'
+                        f'{group.desorption_energy():<.18e}\t'
                         f'{group.nu_key:2d}\t'
                         f'{group.wtmol_core:<.18e}\n'
                         )
@@ -2040,8 +2047,8 @@ class Depletion:
                  xref: Optional[float] = None) -> None:
         if nu <= 0:
             raise ValueError(f"nu must be positive, got {nu}")
-        if xref is not None and xref < 0:
-            raise ValueError(f"xref must be non-negative, got {xref}")
+        if xref is not None and xref <= 0:
+            raise ValueError(f"xref must be positive, got {xref}")
         self.group = group
         self.gas = gas
         self.nu = nu
@@ -2158,6 +2165,9 @@ class Group:
     lat_heat_e: float = -1
     """ Latent heat of evaporation, if not provided derived from other inputs (see note 4) """
 
+    desorption: float = -1
+    """ Desorption energy [eV]; if negative, half the latent heat of evaporation per molecule of the gas (see ``desorption_energy``) """
+
     stofact: Union[int, dict[str, int]]
     """ Moles of gas consumed per mole of condensate, for the key gas only or per gas (see note 6) """
 
@@ -2240,6 +2250,17 @@ class Group:
             return self.stofact[self.gas.name]
         return self.stofact
 
+    # LLM-GENERATED — UNVERIFIED (tier: simulation)
+    # Remove this banner only after completing the checks in Assistant/POLICY.md §2.
+    def desorption_energy(self) -> float:
+        """Desorption energy written to groups.txt [eV]: ``desorption`` if it
+        is non-negative, otherwise half the latent heat of evaporation (note 4)
+        per molecule of the gas."""
+        if self.desorption >= 0:
+            return self.desorption
+        if self.lat_heat_e > 0:
+            return 0.5 * self.lat_heat_e * self.gas.wtmol_dif / AVG / EV2ERG
+        return 0.5 * self.vp_tcoeff * np.log(10) * RGAS / AVG / EV2ERG
 
 
     

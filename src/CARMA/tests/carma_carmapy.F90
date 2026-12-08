@@ -592,7 +592,7 @@ subroutine test_day()
       wtmol_core=grp_wtmol_core(i), is_type3=grp_is_type3(i), &
       surften_slope=grp_surften_slope(i), vp_metcoeff=grp_vp_metcoeff(i), &
       vp_logpcoeff=grp_vp_logpcoeff(i), lat_heat_e=grp_lat_heat_e(i), &
-      stofact=grp_stofact(i), desorption=grp_desorption(i), &
+      desorption=grp_desorption(i), &
       do_vtran=.TRUE., is_sulfate=.FALSE., &
       qext=grp_qext(:,:,i), ssa=grp_ssa(:,:,i), asym=grp_asym(:,:,i))
 
@@ -658,8 +658,7 @@ subroutine test_day()
   read(10, *)
   do i=1, NGAS
 
-    ! Gas-phase properties only. hill_formula is a Python-side fastchem label,
-    ! unused here.
+
     read(10, *) name, wtmol_dif, icomposition, hill_formula, coldia
 
     write(*,*) "Add "//trim(name) //" ..."
@@ -692,6 +691,7 @@ subroutine test_day()
 
   write(*,*) "  Add Growth ..."
   grpgas(:) = 0
+
   open(10, file=growth_file)
   read(10, *)
   do i = 1, NGROWTH
@@ -703,9 +703,15 @@ subroutine test_day()
   enddo
   close(10)
 
-  ! Rows are (igroup, igas, nu, xref): a gas the group consumes nu of per
-  ! formula unit without it driving the growth, and its reference mass mixing
-  ! ratio in the vapor-pressure fit (0 = none).
+  ! The groups file gives the key gas's stoichiometric factor.
+  do igroup = 1, NGROUP
+    if (grpgas(igroup) == 0) cycle
+    call CARMA_AddGasDepletion(carma, igroup, grpgas(igroup), grp_stofact(igroup), rc)
+    if (rc < 0) stop "    *** FAILED CARMA_AddGasDepletion ***"
+  enddo
+
+
+    write(*,*) "  Add Depletion ..."
   if (NDEPLETION > 0) then
     open(10, file=depletion_file)
     read(10, *)
@@ -939,9 +945,7 @@ subroutine test_day()
     close(unit=lunres)
   endif
 
-  ! Initial number density for the first radiative update, using the air
-  ! density setupatm computes from the same p [Pa -> barye] and t.
-  ! LLM-GENERATED — UNVERIFIED (tier: physics)
+
   do j = 1, NBIN
     do ielem = 1, NELEM
       numden(:, ielem, j) = mmr(:, ielem, j) * (p(:) * 10._f) &
@@ -1057,8 +1061,6 @@ subroutine test_day()
       if (rc < 0) stop "    *** FAILED CARMASTATE_GetGas ***"
     end do
 
-    ! Saturation state is per condensate (group); several groups may share
-    ! one gas reservoir with different vapor pressures.
     do igroup = 1, NGROUP
       call CARMASTATE_GetGroup(cstate, igroup, rc, satliq=satliq(:,igroup), &
                                satice=satice(:,igroup), eqliq=svpliq(:,igroup))

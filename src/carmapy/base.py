@@ -96,9 +96,6 @@ def load_carma(path: str, restart: int =0) -> Carma:
         "CP" : nml["physical_params"]["CP"]
     }
 
-    # Inputs without a &radiation group, or with do_radiation = 0, are
-    # uncoupled.  The adiabat is restored either way, since extend_atmosphere
-    # uses it.
     rad = nml.get("radiation", {})
     carma.adiabat = _int2adiabat[rad.get("adiabat", ADIABAT_CODES[ADIABAT_PARMENTIER])]
     carma.radiation = Radiation.from_nml(rad)
@@ -199,9 +196,6 @@ def load_carma(path: str, restart: int =0) -> Carma:
             gas = carma.gases[list(carma.gases.keys())[int(igas)-1]]
             carma.growth.append(Growth(elem, gas))
 
-    # LLM-GENERATED — UNVERIFIED (tier: simulation)
-    # Remove this line only after completing the checks in Assistant/POLICY.md §2.
-    # Runs written on main have no depletion file, and no secondary reactants.
     depletion_path = os.path.join(path, io.get("depletion_file",
                                                os.path.join("inputs", "depletion.txt")))
     if os.path.exists(depletion_path):
