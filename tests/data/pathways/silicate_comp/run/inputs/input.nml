@@ -18,7 +18,6 @@
     ibbnd_gc = 1
     ibbnd_pc = 1
     idiag = 0
-    ido_cons_evap = 0
     igridv = 1
     iimplicit_gas = 1
     imaxntsubsteps_cap = 16384

@@ -41,7 +41,6 @@ subroutine test_day()
   integer   :: NGROWTH, NDEPLETION, NNUC, NCOAG
   integer   :: IS_2D
   integer   :: t_evolves
-  integer   :: ido_cons_evap
   integer   :: imaxntsubsteps_cap
   integer   :: iimplicit_gas
   real(kind=f) :: xref_dep
@@ -284,7 +283,7 @@ subroutine test_day()
 
   namelist / input_params / NZ, NELEM, NGROUP, NGAS, NBIN, NSOLUTE, NWAVE, &
          NLONGITUDE, irestart, idiag, iskip, nstep, dtime, NGROWTH, NDEPLETION, NNUC, &
-         NCOAG, IS_2D, t_evolves, ido_cons_evap, imaxntsubsteps_cap, iminsubsteps, iimplicit_gas, implicit_trigger, implicit_rtol, gstickl_in, igridv, iappend, idocoag, itbnd_pc, ibbnd_pc, itbnd_gc, &
+         NCOAG, IS_2D, t_evolves, imaxntsubsteps_cap, iminsubsteps, iimplicit_gas, implicit_trigger, implicit_rtol, gstickl_in, igridv, iappend, idocoag, itbnd_pc, ibbnd_pc, itbnd_gc, &
          ibbnd_gc
 
   real(kind=f) ::rho_cond, surften_0, coldia, vp_offset, vp_tcoeff, surften_slope, vp_metcoeff, vp_logpcoeff, lat_heat_e, desorption
@@ -325,7 +324,6 @@ subroutine test_day()
 
   ! Defaults for namelist params that may be missing from older input.nml files.
   t_evolves = 0   ! 0 = T,P fixed across the run -> fixed initialization, setupgkern caches its outputs
-  ido_cons_evap = 0  ! 1 = bound explicit evaporation production by the donor bin's implicit loss
   imaxntsubsteps_cap = 16384  ! hard cap on the substep count a retry may request
   gstickl_in = 1._f
   iminsubsteps = 1            ! substeps every layer starts from (above maxsubsteps, a fixed substep)
@@ -757,7 +755,7 @@ subroutine test_day()
                         do_implicit_gas=(iimplicit_gas .ne. 0), implicit_trigger=implicit_trigger, &
                         implicit_rtol=implicit_rtol, &
                         itbnd_pc=itbnd_pc, ibbnd_pc=ibbnd_pc, itbnd_gc=itbnd_gc, ibbnd_gc=ibbnd_gc, &
-                        do_t_evolves=(t_evolves .ne. 0), do_cons_evap=(ido_cons_evap .ne. 0), &
+                        do_t_evolves=(t_evolves .ne. 0), &
                         gstickl=gstickl_in)
   if (rc < 0) stop "    *** FAILED CARMA_Initialize ***"
 

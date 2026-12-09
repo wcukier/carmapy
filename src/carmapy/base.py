@@ -64,7 +64,6 @@ def load_carma(path: str, restart: int =0) -> Carma:
     carma.igridv = nml["input_params"]["igridv"]
     carma.t_evolves = bool(nml["input_params"]["t_evolves"])
     carma.minsubsteps = int(nml["input_params"].get("iminsubsteps", 1))
-    carma.do_cons_evap = bool(nml["input_params"].get("ido_cons_evap", 0))
     carma.maxntsubsteps_cap = int(nml["input_params"].get("imaxntsubsteps_cap", 16384))
     carma.implicit_gas = bool(nml["input_params"].get("iimplicit_gas", 0))
     carma.implicit_trigger = float(nml["input_params"].get("implicit_trigger", 0.1))

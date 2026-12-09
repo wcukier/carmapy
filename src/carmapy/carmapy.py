@@ -178,7 +178,6 @@ class Carma:
 
         # Microphysics
         self.do_secondary_depletion: bool   = True   # add a Depletion for each secondary gas in a group's stofact
-        self.do_cons_evap:      bool        = False  # bound evaporation production by the donor bin's loss
         self.maxntsubsteps_cap: int         = 16384  # cap on the substep count a retry may request
         self.minsubsteps:       int         = 1      # starting substep count; above 10 it is fixed
         self.implicit_gas:      bool        = True   # backward-Euler gas depletion with the particles
@@ -1478,7 +1477,6 @@ class Carma:
                 "NCOAG":                len(self.coags),
                 "IS_2D":                int(self.is_2d),
                 "t_evolves":            int(self.t_evolves),
-                "ido_cons_evap":        int(self.do_cons_evap),
                 "imaxntsubsteps_cap":   int(self.maxntsubsteps_cap),
                 "iminsubsteps":         int(self.minsubsteps),
                 "iimplicit_gas":        int(self.implicit_gas),
