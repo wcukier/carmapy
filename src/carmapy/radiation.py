@@ -23,7 +23,7 @@ The exported layout follows pyHARP's (``pyharp/python/sonora/sonora.py`` and
 - pyHARP interpolates trilinearly over ``(wavenumber, ln(pressure),
   temperature)`` with ``extrapolate=false``, i.e. values are **clamped** at the
   edges of the table.  The Fortran reader must clamp too; see
-  ``carma_ckopacity.F90``.
+  ``rad_ckopacity.F90``.
 """
 
 import hashlib
@@ -556,7 +556,7 @@ class Radiation:
     The full radiative transfer runs on an adaptive cadence, but its heating
     rate is applied every timestep.  By default Kzz is recomputed from mixing
     length theory (PICASO's parameterisation; see ``rce_kzz`` in
-    ``carma_rce.F90``) on the same cadence, so ``Carma.add_kzz`` only sets the
+    ``rad_rce.F90``) on the same cadence, so ``Carma.add_kzz`` only sets the
     starting profile.
 
     Built by :meth:`carmapy.Carma.set_radiation`, which forwards its keyword

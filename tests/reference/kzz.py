@@ -1,6 +1,6 @@
 """Mixing length Kzz, a Python port of PICASO's ``get_kzz``.
 
-``test_rce.py`` checks ``rce_kzz`` in ``carma_rce.F90`` against this module, and
+``test_rce.py`` checks ``rce_kzz`` in ``rad_rce.F90`` against this module, and
 ``test_kzz_picaso.py`` checks this module against PICASO.
 
 Units are cgs (pressure in barye, Kzz in cm^2/s) except ``fnet_levels``, which
@@ -41,7 +41,7 @@ SIGMA_SB_CGS = 0.56687e-4
 FLUX_SI2CGS = 1e3
 
 #: Floor on the adiabatic gradient, matching ``GRAD_AD_MIN`` in
-#: ``carma_rce.F90``.  The Parmentier fit crosses zero at 9600 K, outside the
+#: ``rad_rce.F90``.  The Parmentier fit crosses zero at 9600 K, outside the
 #: domain it was fitted on; the tabulated gradient is positive everywhere, so
 #: this binds only on the fit.
 GRAD_AD_MIN = 1e-3

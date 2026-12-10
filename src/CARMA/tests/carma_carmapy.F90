@@ -22,7 +22,7 @@ subroutine test_day()
   use carmagas_mod
   use carmasolute_mod
   use carma_mod
-  use carma_rce
+  use rad_rce
 
   implicit none
 

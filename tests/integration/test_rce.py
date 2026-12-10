@@ -1,4 +1,4 @@
-"""The radiative-convective temperature update in ``carma_rce``.
+"""The radiative-convective temperature update in ``rad_rce``.
 
 The adiabat, level-temperature reconstruction, hydrostatic regrid and Kzz are
 compared against Python counterparts.  The energy-conservation tests relax a
@@ -16,9 +16,9 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_enums_mod", "carma_planck",
-           "carma_ckopacity", "carma_cloudopt", "carma_rtsolve",
-           "carma_swsolve", "carma_linalg", "carma_rayleigh", "carma_rce"]
+MODULES = ["carma_precision_mod", "carma_enums_mod", "rad_planck",
+           "rad_ckopacity", "rad_cloudopt", "rad_rtsolve",
+           "rad_swsolve", "rad_linalg", "rad_rayleigh", "rad_rce"]
 
 # Must match carmapy.radiation._CK_MAGIC / _CK_VERSION.
 CK_MAGIC = 0x43524D41434B3031
@@ -29,7 +29,7 @@ K_B = 1.380649e-23
 M_PROT = 1.67262192369e-27
 R_GAS = 8.31446261815324
 
-# carma_rce.F90 holds its own copy of these.
+# rad_rce.F90 holds its own copy of these.
 from carmapy.constants import (PARMENTIER_A_COEFF as PARMENTIER_A,
                                PARMENTIER_B_COEFF as PARMENTIER_B)
 
@@ -44,7 +44,7 @@ I_LOGP = 8
 PROBE_UNITS = textwrap.dedent("""\
     program rce_units
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       integer :: nz, iz, igridv
       real(kind=f) :: t0, p0, wtmol, grav
@@ -89,7 +89,7 @@ PROBE_UNITS = textwrap.dedent("""\
 PROBE_ADIABAT = textwrap.dedent("""\
     program rce_adiabat_probe
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       type(rce_type) :: rce
       integer :: n, i, rc
@@ -135,7 +135,7 @@ PROBE_ADIABAT = textwrap.dedent("""\
 PROBE_KZZ = textwrap.dedent("""\
     program rce_kzz_probe
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       type(rce_type) :: rce
       integer :: nz, i, rc, adiabat
@@ -181,7 +181,7 @@ PROBE_KZZ = textwrap.dedent("""\
 PROBE_RUN = textwrap.dedent("""\
     program rce_run
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       type(rce_type) :: rce
       integer :: nz, nbin, ngroup, nband, nelem, igridv, gap_max
@@ -254,7 +254,7 @@ PROBE_RUN = textwrap.dedent("""\
 PROBE_JAC = textwrap.dedent("""\
     program rce_jac
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       type(rce_type) :: rce
       integer :: nz, nbin, ngroup, nband, igridv, iz, k, rc

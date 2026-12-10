@@ -1,6 +1,6 @@
 """The Fortran cloud-optics sum and the optics file it reads.
 
-``carma_cloudopt`` is checked against a numpy transcription of the sums in
+``rad_cloudopt`` is checked against a numpy transcription of the sums in
 ``results.py::_get_cloud_opacities``, to round-off.  The solver test needs
 ``gfortran``; the file-format tests are pure Python.
 """
@@ -15,12 +15,12 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_cloudopt"]
+MODULES = ["carma_precision_mod", "rad_cloudopt"]
 
 PROBE_SRC = textwrap.dedent("""\
     program cloudopt_probe
       use carma_precision_mod
-      use carma_cloudopt
+      use rad_cloudopt
       implicit none
       integer :: nz, nbin, nwave, ngroup, iz, ibin, igroup, iw
       real(kind=f), allocatable :: numden(:,:,:), radius(:,:), dz(:)
@@ -58,7 +58,7 @@ PROBE_SRC = textwrap.dedent("""\
 
 @pytest.fixture(scope="module")
 def probe(tmp_path_factory):
-    """Compile carma_cloudopt and a driver that exercises the bin sum."""
+    """Compile rad_cloudopt and a driver that exercises the bin sum."""
     shutil = pytest.importorskip("shutil")
     if shutil.which("gfortran") is None:
         pytest.skip("gfortran not available")
@@ -81,7 +81,7 @@ def probe(tmp_path_factory):
 
 
 def test_cloud_optics_matches_reference(probe):
-    """carma_cloudopt's bin sum vs a numpy transcription of results.py."""
+    """rad_cloudopt's bin sum vs a numpy transcription of results.py."""
     rng = np.random.default_rng(7)
     nz, nbin, nwave, ngroup = 40, 30, 24, 2
 

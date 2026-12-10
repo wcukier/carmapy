@@ -1,4 +1,4 @@
-"""The shortwave as coupled into ``carma_rce``: the incident flux follows the
+"""The shortwave as coupled into ``rad_rce``: the incident flux follows the
 ``mu0`` convention, every watt of it is absorbed or reflected, and
 ``t_irr = 0`` turns the shortwave off.  ``test_swsolve`` checks the solver alone.
 """
@@ -21,7 +21,7 @@ I_CART = 1
 PROBE_SW = textwrap.dedent("""\
     program sw_couple
       use carma_precision_mod
-      use carma_rce
+      use rad_rce
       implicit none
       type(rce_type) :: rce
       integer :: nz, nbin, ngroup, nband, igridv, iz, rc

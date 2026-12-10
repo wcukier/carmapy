@@ -1,5 +1,5 @@
-"""The Fortran RT port (``carma_planck``, ``carma_ckopacity``,
-``carma_rtsolve``) against pyHARP, to round-off.
+"""The Fortran RT port (``rad_planck``, ``rad_ckopacity``,
+``rad_rtsolve``) against pyHARP, to round-off.
 
 Skipped unless ``gfortran`` and ``pyharp`` (``pip install carmapy[radiation]``)
 are available.  Some pyHARP releases always take the terrestrial longwave
@@ -19,8 +19,8 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-RT_MODULES = ["carma_precision_mod", "carma_planck", "carma_ckopacity",
-              "carma_rtsolve"]
+RT_MODULES = ["carma_precision_mod", "rad_planck", "rad_ckopacity",
+              "rad_rtsolve"]
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +44,7 @@ BTOP_FACTOR = math.exp(-1.0)
 PROBE_SRC = textwrap.dedent("""\
     program toon_probe
       use carma_precision_mod
-      use carma_rtsolve
+      use rad_rtsolve
       implicit none
       integer :: ncase, icase, nlay, nlev, k
       integer :: tef, ihard, idelta
@@ -134,7 +134,7 @@ def test_planck_matches_pyharp(probe, torch):
     src = textwrap.dedent("""\
         program p
           use carma_precision_mod
-          use carma_planck
+          use rad_planck
           implicit none
           integer :: i, j
           real(kind=f) :: wn1, wn2, t, tp(3)
@@ -153,7 +153,7 @@ def test_planck_matches_pyharp(probe, torch):
     """)
     (probe / "pp.F90").write_text(src)
     subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-o", "pp",
-                    "pp.F90", "carma_precision_mod.o", "carma_planck.o"],
+                    "pp.F90", "carma_precision_mod.o", "rad_planck.o"],
                    cwd=probe, check=True)
     subprocess.run(["./pp"], cwd=probe, check=True)
 

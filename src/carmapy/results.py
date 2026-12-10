@@ -636,7 +636,7 @@ class Results:
         For an uncoupled run this is ``carma.T_levels`` unchanged.  For a
         radiatively coupled one the input profile is only the starting guess,
         so the levels are rebuilt from the last output the same way
-        ``carma_rce`` does -- linear in ``ln p`` with the endpoints
+        ``rad_rce`` does -- linear in ``ln p`` with the endpoints
         extrapolated.
         """
         carma = self.carma

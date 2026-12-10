@@ -1,4 +1,4 @@
-"""``carma_linalg``'s hand-written LU solver (no LAPACK), against numpy."""
+"""``rad_linalg``'s hand-written LU solver (no LAPACK), against numpy."""
 import shutil
 import subprocess
 import textwrap
@@ -11,12 +11,12 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_linalg"]
+MODULES = ["carma_precision_mod", "rad_linalg"]
 
 PROBE = textwrap.dedent("""\
     program linalg_probe
       use carma_precision_mod
-      use carma_linalg
+      use rad_linalg
       implicit none
       integer :: n, nrhs, i, j, k
       logical :: ok

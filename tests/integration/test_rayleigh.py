@@ -1,4 +1,4 @@
-"""``carma_rayleigh``'s cross-sections against tabulated H2 and He values,
+"""``rad_rayleigh``'s cross-sections against tabulated H2 and He values,
 plus the lambda^-4 scaling and the number-fraction weighted mixture sum.
 """
 import shutil
@@ -13,12 +13,12 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_rayleigh"]
+MODULES = ["carma_precision_mod", "rad_rayleigh"]
 
 PROBE = textwrap.dedent("""\
     program rayleigh_probe
       use carma_precision_mod
-      use carma_rayleigh
+      use rad_rayleigh
       implicit none
       integer :: ncase, i
       real(kind=f) :: lam, xh2, xhe

@@ -17,7 +17,7 @@ The upstream description and attribution strings are reproduced verbatim in the
 file header.
 
 Read by `carmapy.adiabat` when `Carma.adiabat` is set to `"table"`, and by
-the Fortran engine (`rce_load_adiabat` in `carma_rce.F90`), which is handed
+the Fortran engine (`rce_load_adiabat` in `rad_rce.F90`), which is handed
 this file's path through the namelist rather than a copy of it. Only the
 `adiabat_grad` block is used at present; `specific_heat` is carried so the file
 does not have to be regenerated if it is ever needed.

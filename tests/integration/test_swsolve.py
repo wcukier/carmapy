@@ -1,4 +1,4 @@
-"""``carma_swsolve``'s Toon-McKay89 shortwave, against pyHARP and analytic cases.
+"""``rad_swsolve``'s Toon-McKay89 shortwave, against pyHARP and analytic cases.
 
 pyHARP uses one ``umu0`` at every level, so it only exercises the uniform-mu
 branch; the slant-path branch is checked by requiring it to converge on the
@@ -16,12 +16,12 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_rtsolve", "carma_swsolve"]
+MODULES = ["carma_precision_mod", "rad_rtsolve", "rad_swsolve"]
 
 PROBE = textwrap.dedent("""\
     program sw_probe
       use carma_precision_mod
-      use carma_swsolve
+      use rad_swsolve
       implicit none
       integer :: ncase, ic, nlay, nlev, k
       real(kind=f) :: f0, w_surf
