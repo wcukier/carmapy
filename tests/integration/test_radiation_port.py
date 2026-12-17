@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-RT_MODULES = ["carma_precision_mod", "rad_planck", "rad_ckopacity",
+RT_MODULES = ["carma_precision_mod", "carma_constants_mod", "rad_planck", "rad_ckopacity",
               "rad_rtsolve"]
 
 
@@ -50,7 +50,7 @@ PROBE_SRC = textwrap.dedent("""\
       integer :: tef, ihard, idelta
       real(kind=f) :: a_surf, btop_factor
       real(kind=f), allocatable :: dtau(:), w0(:), g(:), be(:)
-      real(kind=f), allocatable :: f_up(:), f_dn(:)
+      real(kind=f), allocatable :: f_up(:), f_dn(:), f_up_mid(:), f_dn_mid(:)
 
       open(unit=31, file='toon_cases.txt', status='old', action='read')
       open(unit=32, file='toon_out.txt', status='replace')
@@ -59,19 +59,22 @@ PROBE_SRC = textwrap.dedent("""\
       do icase = 1, ncase
         read(31,*) nlay, a_surf, tef, btop_factor, ihard, idelta
         nlev = nlay + 1
-        allocate(dtau(nlay), w0(nlay), g(nlay), be(nlev), f_up(nlev), f_dn(nlev))
+        allocate(dtau(nlay), w0(nlay), g(nlay), be(nlev), f_up(nlev), f_dn(nlev), &
+                 f_up_mid(nlay), f_dn_mid(nlay))
         read(31,*) (dtau(k), k = 1, nlay)
         read(31,*) (w0(k),   k = 1, nlay)
         read(31,*) (g(k),    k = 1, nlay)
         read(31,*) (be(k),   k = 1, nlev)
 
         call toon_lw_column(nlay, dtau, w0, g, be, a_surf, tef, btop_factor, &
-                            ihard == 1, idelta == 1, f_up, f_dn)
+                            ihard == 1, idelta == 1, f_up, f_dn, f_up_mid, f_dn_mid)
 
         write(32,'(2i8)') icase, nlay
         write(32,'(1e26.17)') (f_up(k), k = 1, nlev)
         write(32,'(1e26.17)') (f_dn(k), k = 1, nlev)
-        deallocate(dtau, w0, g, be, f_up, f_dn)
+        write(32,'(1e26.17)') (f_up_mid(k), k = 1, nlay)
+        write(32,'(1e26.17)') (f_dn_mid(k), k = 1, nlay)
+        deallocate(dtau, w0, g, be, f_up, f_dn, f_up_mid, f_dn_mid)
       end do
 
       close(31)
@@ -89,12 +92,12 @@ def probe(tmp_path_factory, torch):
         src = RT_SRC / f"{mod}.F90"
         assert src.exists(), f"missing {src}"
         subprocess.run(
-            ["gfortran", "-ffree-line-length-512", "-O2", "-c", str(src)],
+            ["gfortran", "-ffree-line-length-512", "-O2", "-ffp-contract=off", "-c", str(src)],
             cwd=build, check=True)
 
     (build / "toon_probe.F90").write_text(PROBE_SRC)
     subprocess.run(
-        ["gfortran", "-ffree-line-length-512", "-O2", "-o", "toon_probe",
+        ["gfortran", "-ffree-line-length-512", "-O2", "-ffp-contract=off", "-o", "toon_probe",
          "toon_probe.F90"] + [f"{m}.o" for m in RT_MODULES],
         cwd=build, check=True)
 
@@ -152,8 +155,8 @@ def test_planck_matches_pyharp(probe, torch):
         end program p
     """)
     (probe / "pp.F90").write_text(src)
-    subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-o", "pp",
-                    "pp.F90", "carma_precision_mod.o", "rad_planck.o"],
+    subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-ffp-contract=off", "-o", "pp",
+                    "pp.F90", "carma_precision_mod.o", "carma_constants_mod.o", "rad_planck.o"],
                    cwd=probe, check=True)
     subprocess.run(["./pp"], cwd=probe, check=True)
 
@@ -167,62 +170,94 @@ def test_planck_matches_pyharp(probe, torch):
             f"Planck mismatch at wn=[{wn1},{wn2}] T={temp}"
 
 
-def test_toon_longwave_matches_pyharp(probe, torch):
-    """Toon-McKay89 level fluxes vs pyHARP's own ToonMcKay89."""
-    from pyharp import ToonMcKay89, ToonMcKay89Options, bbflux_wavenumber
+# Gauss angles of rad_rtsolve's angular integration.
+UARR = (0.0985350858, 0.3045357266, 0.5620251898, 0.8019865821, 0.9601901429)
 
-    hard_values = (0, 1) if _pyharp_supports_gas_giant(torch) else (1,)
+
+def _lw_cases(torch, hard_values):
+    from pyharp import bbflux_wavenumber
 
     rng = np.random.default_rng(11)
     cases = []
+
+    def add(nlay, dtau, w0, g, band, temp, tef, hard, delta, albedo):
+        be = bbflux_wavenumber(band[0], band[1], torch.tensor(temp)).numpy()
+        cases.append(dict(nlay=nlay, dtau=dtau, w0=w0, g=g, be=be, temp=temp,
+                          band=band, tef=tef, hard=hard, delta=delta,
+                          albedo=albedo))
+
     for nlay in (12, 40):
         p = np.logspace(7, 0, nlay + 1)                # Pa, bottom-to-top
         temp = 1800.0 * (p / p[0]) ** 0.18 + 120.0
         thick = 8.0 * (p[:-1] / p[0]) ** 0.9 + 1e-3
+        optics = (
+            (thick, np.zeros(nlay), np.zeros(nlay), (500., 700.)),
+            (thick, np.full(nlay, 0.9), np.full(nlay, 0.6), (1500., 1900.)),
+            (10.0 ** rng.uniform(-5, 1.2, nlay), rng.uniform(0.0, 0.999, nlay),
+             rng.uniform(-0.4, 0.9, nlay), (2000., 2400.)),
+        )
 
         for tef in (-1, 0, 1):
             for hard in hard_values:
                 for delta in (0, 1):
-                    for dtau, w0, g, band in (
-                        (thick, np.zeros(nlay), np.zeros(nlay), (500., 700.)),
-                        (thick, np.full(nlay, 0.9), np.full(nlay, 0.6),
-                         (1500., 1900.)),
-                        (10.0 ** rng.uniform(-5, 1.2, nlay),
-                         rng.uniform(0.0, 0.999, nlay),
-                         rng.uniform(-0.4, 0.9, nlay), (2000., 2400.)),
-                    ):
-                        be = bbflux_wavenumber(band[0], band[1],
-                                               torch.tensor(temp)).numpy()
-                        cases.append(dict(nlay=nlay, dtau=dtau, w0=w0, g=g,
-                                          be=be, temp=temp, band=band,
-                                          tef=tef, hard=hard, delta=delta))
+                    for dtau, w0, g, band in optics:
+                        add(nlay, dtau, w0, g, band, temp, tef, hard, delta, 0.0)
 
-    with open(probe / "toon_cases.txt", "w") as f:
-        f.write(f"{len(cases)}\n")
-        for c in cases:
-            f.write(f"{c['nlay']} 0.0 {c['tef']} {BTOP_FACTOR!r} "
-                    f"{c['hard']} {c['delta']}\n")
-            for key in ("dtau", "w0", "g", "be"):
-                f.write(" ".join(repr(float(v))
-                                 for v in np.ravel(c[key])) + "\n")
+        # A reflecting hard surface.
+        for albedo in (0.3, 0.7):
+            for delta in (0, 1):
+                for dtau, w0, g, band in optics:
+                    add(nlay, dtau, w0, g, band, temp, 0, 1, delta, albedo)
 
-    subprocess.run(["./toon_probe"], cwd=probe, check=True)
+        # With g = 0 and no delta-Eddington, lam = 2 sqrt(1 - w0), so
+        # w0 = 1 - 1/(4 u^2) puts lam * u = 1 exactly at Gauss angle u.
+        for u in (UARR[2], UARR[4]):
+            w0_res = 1.0 - 0.25 / u ** 2
+            for w0 in (np.full(nlay, w0_res),
+                       np.where(np.arange(nlay) % 2 == 0, w0_res,
+                                1.0 - 0.25 / UARR[3] ** 2)):
+                for hard, albedo in ((hard_values[0], 0.0), (1, 0.5)):
+                    add(nlay, thick, w0, np.zeros(nlay), (1500., 1900.),
+                        temp, 0, hard, 0, albedo)
+    return cases
 
-    tokens = (probe / "toon_out.txt").read_text().split()
+
+def _read_lw_output(path):
+    tokens = path.read_text().split()
     i = 0
     got = []
     while i < len(tokens):
         nlay = int(tokens[i + 1])
         i += 2
-        up = np.array([float(x) for x in tokens[i:i + nlay + 1]])
-        i += nlay + 1
-        dn = np.array([float(x) for x in tokens[i:i + nlay + 1]])
-        i += nlay + 1
-        got.append((up, dn))
+        arrs = []
+        for n in (nlay + 1, nlay + 1, nlay, nlay):
+            arrs.append(np.array([float(x) for x in tokens[i:i + n]]))
+            i += n
+        got.append(tuple(arrs))
+    return got
 
+
+def test_toon_longwave_matches_pyharp(probe, torch):
+    """Toon-McKay89 level and midpoint fluxes vs pyHARP's own ToonMcKay89."""
+    from pyharp import ToonMcKay89, ToonMcKay89Options
+
+    hard_values = (0, 1) if _pyharp_supports_gas_giant(torch) else (1,)
+    cases = _lw_cases(torch, hard_values)
+
+    with open(probe / "toon_cases.txt", "w") as f:
+        f.write(f"{len(cases)}\n")
+        for c in cases:
+            f.write(f"{c['nlay']} {float(c['albedo'])!r} {c['tef']} "
+                    f"{BTOP_FACTOR!r} {c['hard']} {c['delta']}\n")
+            for key in ("dtau", "w0", "g", "be"):
+                f.write(" ".join(repr(float(v))
+                                 for v in np.ravel(c[key])) + "\n")
+
+    subprocess.run(["./toon_probe"], cwd=probe, check=True)
+    got = _read_lw_output(probe / "toon_out.txt")
     assert len(got) == len(cases)
 
-    for c, (f_up, f_dn) in zip(cases, got):
+    for c, (f_up, f_dn, up_mid, dn_mid) in zip(cases, got):
         opts = ToonMcKay89Options()
         flags = "planck"
         if c["hard"]:
@@ -241,11 +276,17 @@ def test_toon_longwave_matches_pyharp(probe, torch):
 
         ref = ToonMcKay89(opts).forward(
             prop, "", torch.tensor(c["temp"]).reshape(1, c["nlay"] + 1),
-            albedo=torch.zeros((1, 1)))[0, 0].numpy()
+            albedo=torch.tensor([[float(c["albedo"])]]))[0, 0].numpy()
 
-        where = f"nlay={c['nlay']} tef={c['tef']} hard={c['hard']} delta={c['delta']}"
-        for name, mine, theirs in (("up", f_up, ref[:, 0]),
-                                   ("dn", f_dn, ref[:, 1])):
-            scale = max(np.abs(theirs).max(), 1e-300)
+        where = (f"nlay={c['nlay']} tef={c['tef']} hard={c['hard']} "
+                 f"delta={c['delta']} albedo={c['albedo']} "
+                 f"w0={c['w0'][0]:.6g}")
+        # pyHARP stores layer l's midpoint at the slot of its upper level.
+        for name, mine, theirs, lev in (
+                ("up", f_up, ref[:, 0], ref[:, 0]),
+                ("dn", f_dn, ref[:, 1], ref[:, 1]),
+                ("up_mid", up_mid, ref[1:, 2], ref[:, 0]),
+                ("dn_mid", dn_mid, ref[1:, 3], ref[:, 1])):
+            scale = max(np.abs(lev).max(), 1e-300)
             rel = np.abs(mine - theirs).max() / scale
             assert rel < 1e-11, f"{name} flux mismatch ({rel:.2e}) at {where}"

@@ -27,6 +27,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "unit: fast, no Fortran binary required")
     config.addinivalue_line("markers", "parsing: uses committed fixture output files")
     config.addinivalue_line("markers", "integration: requires carmapy.exe, ~seconds to 2 min")
+    config.addinivalue_line("markers", "fortran_probe: compiles CARMA source into a standalone probe with gfortran, no carmapy.exe; runs by default, skips without gfortran")
     config.addinivalue_line("markers", "pathway: per-physics-pathway autoregression vs committed .npz references, requires carmapy.exe")
     config.addinivalue_line("markers", "regression: full tutorial run, ~25 min")
     config.addinivalue_line("markers", "slow: alias for regression")
@@ -50,7 +51,9 @@ def pytest_collection_modifyitems(config, items):
     )
 
     for item in items:
-        if "integration" in item.keywords:
+        # By marker, not keyword: keywords include the tests/integration/
+        # directory, which also holds the unmarked-integration fortran_probe tests.
+        if item.get_closest_marker("integration"):
             if not binary_ok:
                 item.add_marker(skip_no_binary)
             elif not run_integration:

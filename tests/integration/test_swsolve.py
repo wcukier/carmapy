@@ -1,9 +1,4 @@
-"""``rad_swsolve``'s Toon-McKay89 shortwave, against pyHARP and analytic cases.
-
-pyHARP uses one ``umu0`` at every level, so it only exercises the uniform-mu
-branch; the slant-path branch is checked by requiring it to converge on the
-uniform branch as the per-level angles converge.
-"""
+"""``rad_swsolve``'s Toon-McKay89 shortwave, against pyHARP and analytic cases."""
 import shutil
 import subprocess
 import textwrap
@@ -12,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.fortran_probe
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "rad_rtsolve", "rad_swsolve"]
+MODULES = ["carma_precision_mod", "carma_constants_mod", "rad_rtsolve", "rad_swsolve"]
 
 PROBE = textwrap.dedent("""\
     program sw_probe
@@ -24,31 +19,34 @@ PROBE = textwrap.dedent("""\
       use rad_swsolve
       implicit none
       integer :: ncase, ic, nlay, nlev, k
-      real(kind=f) :: f0, w_surf
-      real(kind=f), allocatable :: dtau(:), w0(:), g(:), mu(:)
-      real(kind=f), allocatable :: fup(:), fdn(:)
+      real(kind=f) :: f0, w_surf, mu0
+      real(kind=f), allocatable :: dtau(:), w0(:), g(:)
+      real(kind=f), allocatable :: fup(:), fdn(:), fup_mid(:), fdn_mid(:)
 
       open(unit=31, file='sw_case.txt', status='old', action='read')
       open(unit=32, file='sw_out.txt', status='replace')
 
       read(31,*) ncase
       do ic = 1, ncase
-        read(31,*) nlay, f0, w_surf
+        read(31,*) nlay, f0, w_surf, mu0
         nlev = nlay + 1
-        allocate(dtau(nlay), w0(nlay), g(nlay), mu(nlev), fup(nlev), fdn(nlev))
+        allocate(dtau(nlay), w0(nlay), g(nlay), fup(nlev), fdn(nlev), &
+                 fup_mid(nlay), fdn_mid(nlay))
 
         read(31,*) (dtau(k), k = 1, nlay)
         read(31,*) (w0(k),   k = 1, nlay)
         read(31,*) (g(k),    k = 1, nlay)
-        read(31,*) (mu(k),   k = 1, nlev)
 
-        call toon_sw_column(nlay, f0, mu, dtau, w0, g, w_surf, fup, fdn)
+        call toon_sw_column(nlay, f0, mu0, dtau, w0, g, w_surf, fup, fdn, &
+                            fup_mid, fdn_mid)
 
         write(32,'(i8)') nlev
         write(32,'(1e26.17)') (fup(k), k = 1, nlev)
         write(32,'(1e26.17)') (fdn(k), k = 1, nlev)
+        write(32,'(1e26.17)') (fup_mid(k), k = 1, nlay)
+        write(32,'(1e26.17)') (fdn_mid(k), k = 1, nlay)
 
-        deallocate(dtau, w0, g, mu, fup, fdn)
+        deallocate(dtau, w0, g, fup, fdn, fup_mid, fdn_mid)
       end do
 
       close(31)
@@ -66,11 +64,11 @@ def probe(tmp_path_factory):
     for mod in MODULES:
         src = RT_SRC / f"{mod}.F90"
         assert src.exists(), f"missing {src}"
-        subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-c", str(src)],
+        subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-ffp-contract=off", "-c", str(src)],
                        cwd=build, check=True)
 
     (build / "sw_probe.F90").write_text(PROBE)
-    subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-o", "sw_probe",
+    subprocess.run(["gfortran", "-ffree-line-length-512", "-O2", "-ffp-contract=off", "-o", "sw_probe",
                     "sw_probe.F90"] + [f"{m}.o" for m in MODULES],
                    cwd=build, check=True)
     return build
@@ -83,14 +81,16 @@ def torch():
     return pytest.importorskip("torch")
 
 
-def _run(probe, cases):
+def _run(probe, cases, mid=False):
     """cases: list of dicts with nlay, f0, w_surf, dtau, w0, g, mu.
-    Returns a list of (f_up, f_dn), bottom-to-top."""
+    Returns a list of (f_up, f_dn), bottom-to-top, with the layer-midpoint
+    (f_up_mid, f_dn_mid) appended if ``mid``."""
     with open(probe / "sw_case.txt", "w") as f:
         f.write(f"{len(cases)}\n")
         for c in cases:
-            f.write(f"{c['nlay']} {float(c['f0'])!r} {float(c['w_surf'])!r}\n")
-            for key in ("dtau", "w0", "g", "mu"):
+            f.write(f"{c['nlay']} {float(c['f0'])!r} {float(c['w_surf'])!r} "
+                    f"{float(c['mu'])!r}\n")
+            for key in ("dtau", "w0", "g"):
                 f.write(" ".join(repr(float(v)) for v in c[key]) + "\n")
 
     subprocess.run(["./sw_probe"], cwd=probe, check=True)
@@ -101,7 +101,9 @@ def _run(probe, cases):
         nlev = int(tok[i]); i += 1
         up = np.array([float(v) for v in tok[i:i + nlev]]); i += nlev
         dn = np.array([float(v) for v in tok[i:i + nlev]]); i += nlev
-        out.append((up, dn))
+        up_mid = np.array([float(v) for v in tok[i:i + nlev - 1]]); i += nlev - 1
+        dn_mid = np.array([float(v) for v in tok[i:i + nlev - 1]]); i += nlev - 1
+        out.append((up, dn, up_mid, dn_mid) if mid else (up, dn))
     return out
 
 
@@ -126,15 +128,15 @@ def _cases():
                           dtau=dtau,
                           w0=np.full(nlay, w0v),
                           g=np.full(nlay, gv),
-                          mu=np.full(nlay + 1, mu0)))
+                          mu=mu0))
 
     # Very thick and very thin columns, where exp() is capped or ~1.
     cases.append(dict(nlay=6, f0=500.0, w_surf=0.0,
                       dtau=np.full(6, 40.0), w0=np.full(6, 0.7),
-                      g=np.full(6, 0.6), mu=np.full(7, 0.6)))
+                      g=np.full(6, 0.6), mu=0.6))
     cases.append(dict(nlay=6, f0=500.0, w_surf=0.0,
                       dtau=np.full(6, 1e-6), w0=np.full(6, 0.7),
-                      g=np.full(6, 0.6), mu=np.full(7, 0.6)))
+                      g=np.full(6, 0.6), mu=0.6))
 
     # Vertically structured optical properties, the realistic case.
     nlay = 20
@@ -142,18 +144,31 @@ def _cases():
                       dtau=np.logspace(-3, 0.5, nlay),
                       w0=np.linspace(0.2, 0.95, nlay),
                       g=np.linspace(0.0, 0.85, nlay),
-                      mu=np.full(nlay + 1, 0.5)))
+                      mu=0.5))
+
+    # With g = 0, lam = sqrt(3 (1 - w0)), so w0 = 1 - ((1 + d)/mu0)^2 / 3 puts
+    # lam * mu0 - 1 = d: on resonance, inside the RES_TOL shift and outside it.
+    for mu0 in (1.0, 0.8):
+        for d in (0.0, 1e-10, -1e-10, 1e-6, -1e-6):
+            w0v = 1.0 - ((1.0 + d) / mu0) ** 2 / 3.0
+            for alb in (0.0, 0.4):
+                cases.append(dict(nlay=10, f0=1000.0, w_surf=alb,
+                                  dtau=np.logspace(-2, 0.7, 10),
+                                  w0=np.full(10, w0v), g=np.zeros(10),
+                                  mu=mu0))
     return cases
 
 
 def test_shortwave_matches_pyharp(probe, torch):
-    """Level fluxes against pyHARP's own ToonMcKay89 in its shortwave branch."""
+    """Level and midpoint fluxes against pyHARP's own ToonMcKay89 in its
+    shortwave branch."""
+    pytest.importorskip("pyharp", reason="pyharp extra not installed")
     from pyharp import ToonMcKay89, ToonMcKay89Options
 
     cases = _cases()
-    got = _run(probe, cases)
+    got = _run(probe, cases, mid=True)
 
-    for c, (f_up, f_dn) in zip(cases, got):
+    for c, (f_up, f_dn, up_mid, dn_mid) in zip(cases, got):
         opts = ToonMcKay89Options()
         opts.flags("")                       # no "planck" -> shortwave
         opts.wave_lower([1000.0])
@@ -166,22 +181,25 @@ def test_shortwave_matches_pyharp(probe, torch):
 
         ref = ToonMcKay89(opts).forward(
             prop, "", None,
-            umu0=torch.tensor([float(c["mu"][0])], dtype=torch.float64),
+            umu0=torch.tensor([float(c["mu"])], dtype=torch.float64),
             fbeam=torch.tensor([[float(c["f0"])]], dtype=torch.float64),
             albedo=torch.tensor([[float(c["w_surf"])]], dtype=torch.float64),
         )[0, 0].numpy()
 
         where = (f"nlay={c['nlay']} dtau0={c['dtau'][0]:.3g} "
-                 f"mu0={c['mu'][0]:.3g} w0={np.mean(c['w0']):.3g} "
+                 f"mu0={c['mu']:.3g} w0={np.mean(c['w0']):.3g} "
                  f"alb={c['w_surf']:.3g}")
 
         # Normalise by the incident beam, not each stream's max: in a thin
         # column the upward flux is ~1e-6 of the beam, and its own max would
         # inflate round-off.
-        scale = max(np.abs(ref).max(), c["f0"] * c["mu"][0], 1e-300)
+        scale = max(np.abs(ref).max(), c["f0"] * c["mu"], 1e-300)
 
+        # pyHARP stores layer l's midpoint at the slot of its upper level.
         for name, mine, theirs in (("up", f_up, ref[:, 0]),
-                                   ("dn", f_dn, ref[:, 1])):
+                                   ("dn", f_dn, ref[:, 1]),
+                                   ("up_mid", up_mid, ref[1:, 2]),
+                                   ("dn_mid", dn_mid, ref[1:, 3])):
             rel = np.abs(mine - theirs).max() / scale
             assert rel < 1e-13, f"{name} flux mismatch ({rel:.2e}) at {where}"
 
@@ -196,7 +214,7 @@ def test_pure_absorption_is_beer_lambert(probe):
     (f_up, f_dn), = _run(probe, [dict(
         nlay=nlay, f0=f0, w_surf=0.0,
         dtau=dtau, w0=np.zeros(nlay), g=np.zeros(nlay),
-        mu=np.full(nlay + 1, mu0))])
+        mu=mu0)])
 
     # Cumulative optical depth measured from the top, then mapped back to the
     # bottom-to-top level ordering the solver returns.
@@ -215,29 +233,9 @@ def test_incident_flux_at_the_top_is_mu_times_f0(probe):
     (f_up, f_dn), = _run(probe, [dict(
         nlay=nlay, f0=f0, w_surf=0.0,
         dtau=np.full(nlay, 0.1), w0=np.full(nlay, 0.4),
-        g=np.zeros(nlay), mu=np.full(nlay + 1, mu0))])
+        g=np.zeros(nlay), mu=mu0)])
 
     assert f_dn[-1] == pytest.approx(f0 * mu0, rel=1e-12)
-
-
-def test_slant_path_converges_on_the_uniform_branch(probe):
-    """The per-level-mu branch has no pyHARP reference, so it is pinned to the
-    uniform branch it must reduce to as the level angles converge."""
-    nlay, mu0 = 10, 0.6
-    base = dict(nlay=nlay, f0=1000.0, w_surf=0.0,
-                dtau=np.full(nlay, 0.2), w0=np.full(nlay, 0.7),
-                g=np.full(nlay, 0.5))
-
-    uniform = dict(base, mu=np.full(nlay + 1, mu0))
-    # Not exactly uniform, so the slant-path branch is selected.
-    slant = dict(base, mu=np.linspace(mu0, mu0 * (1 + 1e-9), nlay + 1))
-
-    (u_up, u_dn), (s_up, s_dn) = _run(probe, [uniform, slant])
-
-    for name, a, b in (("up", u_up, s_up), ("dn", u_dn, s_dn)):
-        scale = max(np.abs(a).max(), 1e-300)
-        assert np.abs(a - b).max() / scale < 1e-7, (
-            f"{name}: slant-path branch does not reduce to the uniform one")
 
 
 def test_a_bright_surface_sends_flux_back_up(probe):
@@ -245,7 +243,7 @@ def test_a_bright_surface_sends_flux_back_up(probe):
     nlay = 6
     common = dict(nlay=nlay, f0=1000.0,
                   dtau=np.full(nlay, 0.05), w0=np.full(nlay, 1e-14),
-                  g=np.zeros(nlay), mu=np.full(nlay + 1, 1.0))
+                  g=np.zeros(nlay), mu=1.0)
 
     (dark_up, _), (bright_up, _) = _run(
         probe, [dict(common, w_surf=0.0), dict(common, w_surf=0.9)])

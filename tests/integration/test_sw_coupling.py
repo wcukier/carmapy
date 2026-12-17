@@ -31,7 +31,7 @@ PROBE_SW = textwrap.dedent("""\
       real(kind=f), allocatable :: p(:), pl(:), t(:)
       real(kind=f), allocatable :: radius(:,:)
       real(kind=f), allocatable :: qext(:,:,:), ssa(:,:,:), asym(:,:,:)
-      real(kind=f), allocatable :: fnet(:), tnum(:), tden(:)
+      real(kind=f), allocatable :: fnet(:), dtau_planck(:)
 
       open(unit=31, file='sw_case.txt', status='old', action='read')
       open(unit=32, file='sw_out.txt', status='replace')
@@ -44,7 +44,7 @@ PROBE_SW = textwrap.dedent("""\
       allocate(p(nz), pl(nz+1), t(nz), radius(nbin, ngroup))
       allocate(qext(nband, nbin, ngroup), ssa(nband, nbin, ngroup), &
                asym(nband, nbin, ngroup))
-      allocate(fnet(nz+1), tnum(nz), tden(nz))
+      allocate(fnet(nz+1), dtau_planck(nz))
 
       read(31,*) (p(iz), iz = 1, nz)
       read(31,*) (pl(iz), iz = 1, nz+1)
@@ -56,6 +56,8 @@ PROBE_SW = textwrap.dedent("""\
       asym(:,:,:)   = 0._f
 
       call rce_init(rce, nz, nbin, ngroup, nband, igridv, trim(ck_path), &
+                    1, (/ 1 /), (/ .true. /), &
+                    radius, qext, ssa, asym, &
                     t_int, t_irr, t_star, mu0, w_surf, &
                     cp_cgs, grav_cgs, wtmol, &
                     I_ADIABAT_PARMENTIER, "", I_KZZ_STATIC, 1._f, &
@@ -69,8 +71,8 @@ PROBE_SW = textwrap.dedent("""\
                      * log(pl(iz) / pl(iz+1))
       end do
 
-      call rce_optics_prep(rce, radius, qext, ssa, asym)
-      call rce_fluxes(rce, p, pl, t, fnet, tnum, tden)
+      call rce_optics_prep(rce)
+      call rce_fluxes(rce, p, pl, t, fnet, dtau_planck)
 
       write(32,'(4e26.17)') rce%absorbed_sw, rce%reflected_sw, &
                             sum(rce%f0), fnet(nz+1)

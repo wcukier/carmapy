@@ -12,7 +12,10 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
+#: PICASO's constants [cgs], passed to the reference so the two agree to the
+#: digit.
 SIGMA_SB_CGS = 0.56687e-4
+RGAS_CGS = 8.3143e7
 
 
 @pytest.fixture(scope="module")
@@ -125,7 +128,9 @@ def test_kzz_matches_picaso(picaso_get_kzz):
     got, rescale = mixing_length_kzz_layers(
         case["p_bar"] * 1e6, case["t"], case["pl_bar"] * 1e6, case["fnet"],
         t_int=case["t_int"], wt_mol=case["wt_mol"],
-        surface_grav=case["grav"], adiabat="table")
+        cp=3.5 * RGAS_CGS / case["wt_mol"],
+        surface_grav=case["grav"], adiabat="table",
+        rgas=RGAS_CGS, sigma=SIGMA_SB_CGS)
 
     ref = _picaso_kzz(picaso_get_kzz, case,
                       _lapse_rate(case["t"], case["p_bar"]))

@@ -27,16 +27,10 @@ KZZ_CHF_FALL = 1.0 / 3.0
 #: Floor on the convective flux, as a fraction of the effective temperature.
 #: Enters as the fourth power.
 KZZ_TEFF_MIN = 0.05
-#: Specific heat used by the parameterisation, as a multiple of the specific
-#: gas constant (diatomic ideal gas).  Independent of the run's own Cp, as in
-#: PICASO.
-KZZ_CP_OVER_R = 7.0 / 2.0
-
-#: Universal gas constant [erg/mol/K], written as PICASO writes it so the two
-#: agree to the digit.
-RGAS_CGS = 8.3143e7
+#: Universal gas constant [erg/mol/K], CODATA 2018 as in ``rad_rce.F90``.
+RGAS_CGS = 8.31446261815324e7
 #: Stefan-Boltzmann constant [erg/cm^2/s/K^4], likewise.
-SIGMA_SB_CGS = 0.56687e-4
+SIGMA_SB_CGS = 5.670374419184429e-5
 #: W/m^2 -> erg/cm^2/s
 FLUX_SI2CGS = 1e3
 
@@ -86,10 +80,13 @@ def mixing_length_kzz(P_centers: ArrayLike,
                       fnet_levels: ArrayLike,
                       t_int: float,
                       wt_mol: float,
+                      cp: float,
                       surface_grav: float,
                       adiabat: str = ADIABAT_PARMENTIER,
                       mixl_scale: float = 1.0,
-                      return_rescale: bool = False):
+                      return_rescale: bool = False,
+                      rgas: float = RGAS_CGS,
+                      sigma: float = SIGMA_SB_CGS):
     """Eddy diffusion implied by a radiative-convective profile.
 
     The mixing length velocity is set by the convective heat flux, and the
@@ -123,6 +120,9 @@ def mixing_length_kzz(P_centers: ArrayLike,
         Internal temperature [K]
     wt_mol : float
         Mean molecular weight [g/mol]
+    cp : float
+        Specific heat at constant pressure [erg/g/K].  PICASO fixes this at
+        ``7/2 * RGAS_CGS / wt_mol``.
     surface_grav : float
         Surface gravity [cm/s^2]
     adiabat : str, optional
@@ -136,6 +136,10 @@ def mixing_length_kzz(P_centers: ArrayLike,
         Also return the factor the convective flux was scaled by at the base
         of the column, ``sigma*t_int**4 / F_TOA`` (1 in radiative-convective
         equilibrium).  By default False.
+    rgas, sigma : float, optional
+        Universal gas constant [erg/mol/K] and Stefan-Boltzmann constant
+        [erg/cm^2/s/K^4].  By default CODATA 2018, as the Fortran uses;
+        PICASO's are 8.3143e7 and 0.56687e-4.
 
     Returns
     -------
@@ -154,8 +158,8 @@ def mixing_length_kzz(P_centers: ArrayLike,
 
     kz_lay, rescale = mixing_length_kzz_layers(
         P_centers, T_centers, P_levels, fnet_levels,
-        t_int=t_int, wt_mol=wt_mol, surface_grav=surface_grav,
-        adiabat=adiabat, mixl_scale=mixl_scale)
+        t_int=t_int, wt_mol=wt_mol, cp=cp, surface_grav=surface_grav,
+        adiabat=adiabat, mixl_scale=mixl_scale, rgas=rgas, sigma=sigma)
 
     # Linear in (ln Kzz, ln P), held at the end layers' values on the two
     # boundary levels.
@@ -178,9 +182,12 @@ def mixing_length_kzz_layers(P_centers: ArrayLike,
                              fnet_levels: ArrayLike,
                              t_int: float,
                              wt_mol: float,
+                             cp: float,
                              surface_grav: float,
                              adiabat: str = ADIABAT_PARMENTIER,
-                             mixl_scale: float = 1.0):
+                             mixl_scale: float = 1.0,
+                             rgas: float = RGAS_CGS,
+                             sigma: float = SIGMA_SB_CGS):
     """The mixing length Kzz on the layers, as PICASO's ``get_kzz`` returns it.
 
     :func:`mixing_length_kzz` is this plus interpolation onto levels.
@@ -208,14 +215,13 @@ def mixing_length_kzz_layers(P_centers: ArrayLike,
         raise ValueError(f"P_levels and fnet_levels must have {nz + 1} "
                          f"entries, got {pl.size} and {fnet.size}")
 
-    r_atmos = RGAS_CGS / wt_mol
-    cp = KZZ_CP_OVER_R * r_atmos
+    r_atmos = rgas / wt_mol
 
     # Emergent flux against the target; their ratio rescales the convective
     # flux below.
     f_sum = fnet[-1]
-    f_target = SIGMA_SB_CGS * t_int**4
-    flx_min = SIGMA_SB_CGS * (KZZ_TEFF_MIN * t_int) ** 4
+    f_target = sigma * t_int**4
+    flx_min = sigma * (KZZ_TEFF_MIN * t_int) ** 4
 
     # ---- convective flux --------------------------------------------------
     # What the radiation is not carrying, with fnet averaged onto layers.  The

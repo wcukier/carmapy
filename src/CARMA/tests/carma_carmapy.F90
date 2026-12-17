@@ -22,7 +22,7 @@ subroutine test_day()
   use carmagas_mod
   use carmasolute_mod
   use carma_mod
-  use rad_rce
+  use rad_rce_types, only : I_KZZ_STATIC, I_KZZ_MIXING_LENGTH
 
   implicit none
 
@@ -263,7 +263,6 @@ subroutine test_day()
          met, rmu_1, rmu_2, rmu_3, rmu_4, thcond_0, thcond_1, thcond_2, CP
 
   ! Radiative-convective coupling, inert when do_radiation is 0.
-  type(rce_type)      :: rce
   integer             :: do_radiation, rad_gap_max
   integer             :: cloud_rad
   character(len=256)  :: ck_table_file
@@ -274,7 +273,12 @@ subroutine test_day()
   character(len=256)  :: adiabat_file
   integer             :: kzz_mode   ! 0 = hold the levels_file Kzz, 1 = mixing length theory.
   real(kind=f)        :: kzz_mixl_scale
-  integer             :: nsolve_last   !! rce%nsolve as of the previous output
+  integer             :: nsolve_last   !! solves as of the previous output
+  ! The coupling's state for the radiative column output, from CARMA_GetRadiation.
+  integer             :: rad_nsolve, rad_nzone, rad_nclamp
+  real(kind=f)        :: rad_resid, rad_absorbed_sw, rad_reflected_sw
+  real(kind=f), allocatable :: rad_fnet(:), rad_dtdt(:)
+  logical, allocatable      :: rad_is_conv(:)
 
   namelist / radiation / do_radiation, ck_table_file, t_int, &
          t_irr, t_star, rad_mu0, rad_w_surf, &
@@ -306,8 +310,6 @@ subroutine test_day()
   real(kind=f), allocatable :: grp_qext(:,:,:), grp_ssa(:,:,:), grp_asym(:,:,:)
   integer :: opt_ngroup, opt_nwave, opt_nbin, opt_ig, opt_iw, opt_ib
 
-  logical, allocatable :: elem_is_number(:)
-  real(kind=f), allocatable :: grp_r(:,:)   !! bin radii per group [cm]
   integer :: opt_skip1, opt_skip2, opt_skip3
 
 
@@ -368,7 +370,8 @@ subroutine test_day()
 
   allocate(tempr(NZ), pre(NZ), prel(NZP1), alt(NZ), altl(NZP1), wtmol_air(NZ), grav(NZ), ekz(NZP1), ekzl(NZP1), wtmol_gas(NGAS))
   allocate(temp_equator(NZ, NLONGITUDE), p_equator_center(NZ), p_equator_level(NZP1), velocity(NLONGITUDE), longitudes(NLONGITUDE))
-  allocate(elem2group(NELEM), elem_is_number(NELEM), grp_r(NBIN, NGROUP))
+  allocate(elem2group(NELEM))
+  allocate(rad_fnet(NZP1), rad_dtdt(NZ), rad_is_conv(NZ))
   allocate(grp_wtmol(NGROUP), grp_rho_cond(NGROUP), grp_surften_0(NGROUP))
   allocate(grp_vp_offset(NGROUP), grp_vp_tcoeff(NGROUP), grp_surften_slope(NGROUP))
   allocate(grp_vp_metcoeff(NGROUP), grp_vp_logpcoeff(NGROUP), grp_lat_heat_e(NGROUP))
@@ -625,8 +628,6 @@ subroutine test_day()
     endif
       call CARMAELEMENT_Create(carma, i, igroup, name, rho, itype, icomposition, rc)
       elem2group(i) = igroup
-      ! Core-mass elements hold a mass concentration, not a number density.
-      elem_is_number(i) = (itype /= I_COREMASS)
       if (rc < 0) stop "    *** FAILED ***"
 
   enddo
@@ -832,7 +833,6 @@ subroutine test_day()
 
     do ibin = 1, NBIN
       write(lun,'(2i4,5e15.5)') igroup, ibin, r(ibin) * 1e4_f, rmass(ibin,igroup), dr(ibin) * 1e4_f, rlow(ibin) * 1e4_f, rup(ibin) * 1e4_f
-      grp_r(ibin, igroup) = r(ibin)
     end do
   end do
 
@@ -863,13 +863,13 @@ subroutine test_day()
 
   ! Set up the radiative-convective coupling.
   if (do_radiation .eq. 1) then
-    call rce_init(rce, NZ, NBIN, NGROUP, NWAVE, igridv, trim(ck_table_file), &
-                  t_int, t_irr, t_star, rad_mu0, rad_w_surf, &
-                  CP, grav_set, wtmol_air_set, &
-                  adiabat, trim(adiabat_file), kzz_mode, kzz_mixl_scale, &
-                  rad_accel, rad_dT_tol, rad_dtau_tol, &
-                  rad_gap_max, rc)
-    if (rc < 0) stop "    *** FAILED rce_init ***"
+    call CARMA_AddRadiation(carma, NZ, igridv, trim(ck_table_file), &
+                            t_int, t_irr, t_star, rad_mu0, rad_w_surf, &
+                            CP, grav_set, wtmol_air_set, &
+                            adiabat, trim(adiabat_file), kzz_mode, kzz_mixl_scale, &
+                            rad_accel, rad_dT_tol, rad_dtau_tol, &
+                            rad_gap_max, rc)
+    if (rc < 0) stop "    *** FAILED CARMA_AddRadiation ***"
 
     ! The evolving column is written to its own file.
     open(unit=lunrad, file = radpre // filename(1:len_trim(filename)) // filesuffix, &
@@ -946,13 +946,6 @@ subroutine test_day()
   endif
 
 
-  do j = 1, NBIN
-    do ielem = 1, NELEM
-      numden(:, ielem, j) = mmr(:, ielem, j) * (p(:) * 10._f) &
-                            / (RGAS / wtmol_air(:) * t(:)) / rmass(j, elem2group(ielem))
-    end do
-  end do
-
   call CARMASTATE_CreateFromReference(cstate, carma_ptr, time, dtime, NZ, &
                          	      igridv, I_CART, lat, lon, &
                          	      xc(:), dx(:), &
@@ -995,19 +988,6 @@ subroutine test_day()
     end if
 
 
-    ! Evolve T and the altitude grid before the state is built, using the
-    ! previous step's cloud field (explicit coupling).
-    if (do_radiation .eq. 1) then
-      call rce_update(rce, dtime, p(:), pl(:), t(:), zc(:), zl(:), &
-                      NELEM, numden, elem2group, elem_is_number, &
-                      grp_r, grp_qext, grp_ssa, grp_asym)
-
-      ! ekz is handed to CARMASTATE_Create below.
-      if (kzz_mode .eq. I_KZZ_MIXING_LENGTH) then
-        ekz(:) = rce%kzz(:)
-      end if
-    end if
-
     ! To do: change gas input rate; add gaussian distribution to size of CNs being added; change nucleation rate with
     ! substepping; look closer at eddy diffusion machinery, share with Bardeen; read Bardeen's emails more!
 
@@ -1043,6 +1023,25 @@ subroutine test_day()
     ! Execute the step
     call CARMASTATE_Step(cstate, rc)
     if (rc < 0) stop "    *** FAILED CARMASTATE_Step ***"
+
+    ! With radiation on, the step also advanced T and the altitude grid; they
+    ! and the Kzz are the next step's inputs.
+    if (do_radiation .eq. 1) then
+      call CARMASTATE_GetState(cstate, rc, t=t(:), zc=zc(:), zl=zl(:))
+      if (rc < 0) stop "    *** FAILED CARMASTATE_GetState ***"
+
+      call CARMA_GetRadiation(carma, rc, fnet=rad_fnet, dtdt=rad_dtdt, &
+                              is_conv=rad_is_conv, nsolve=rad_nsolve, &
+                              nzone=rad_nzone, nclamp=rad_nclamp, &
+                              conv_resid=rad_resid, absorbed_sw=rad_absorbed_sw, &
+                              reflected_sw=rad_reflected_sw)
+      if (rc < 0) stop "    *** FAILED CARMA_GetRadiation ***"
+
+      if (kzz_mode .eq. I_KZZ_MIXING_LENGTH) then
+        call CARMA_GetRadiation(carma, rc, kzz=ekz(:))
+        if (rc < 0) stop "    *** FAILED CARMA_GetRadiation ***"
+      end if
+    end if
 
     ! Get the retry stats and the updated temperature.
     call CARMASTATE_Get(cstate, rc, nsubstep=nsubsteps, nretry=nretries, zsubsteps=zsubsteps)
@@ -1212,19 +1211,19 @@ subroutine test_day()
       ! Radiative column: a summary line, then per layer p, T, dT/dt and the
       ! convective flag, then per level p, F_net and Kzz.
       if (do_radiation .eq. 1) then
-        write(lunrad,'(7e25.15)') (istep)*dtime, rce%fnet(NZP1), &
-                                  real(rce%nsolve - nsolve_last, f), &
-                                  real(rce%nzone, f), rce%conv_resid, &
-                                  rce%absorbed_sw, rce%reflected_sw
-        nsolve_last = rce%nsolve
+        write(lunrad,'(7e25.15)') (istep)*dtime, rad_fnet(NZP1), &
+                                  real(rad_nsolve - nsolve_last, f), &
+                                  real(rad_nzone, f), rad_resid, &
+                                  rad_absorbed_sw, rad_reflected_sw
+        nsolve_last = rad_nsolve
 
         do i = 1, NZ
-          write(lunrad,'(i5,3e25.15,i3)') i, p(i) * 10._f, t(i), rce%dtdt(i), &
-                                          merge(1, 0, rce%is_conv(i))
+          write(lunrad,'(i5,3e25.15,i3)') i, p(i) * 10._f, t(i), rad_dtdt(i), &
+                                          merge(1, 0, rad_is_conv(i))
         end do
 
         do i = 1, NZP1
-          write(lunrad,'(i5,3e25.15)') i, pl(i) * 10._f, rce%fnet(i), ekz(i)
+          write(lunrad,'(i5,3e25.15)') i, pl(i) * 10._f, rad_fnet(i), ekz(i)
         end do
       end if
 
@@ -1252,10 +1251,9 @@ subroutine test_day()
   end do   ! time loop
 
   if (do_radiation .eq. 1) then
-    write(*,*) "Radiation: solves =", rce%nsolve, " of", nstep, &
-               " steps; dT clamp fired", rce%nclamp, "times"
+    write(*,*) "Radiation: solves =", rad_nsolve, " of", nstep, &
+               " steps; dT cap reached", rad_nclamp, "times"
     close(unit=lunrad)
-    call rce_destroy(rce)
   end if
 
   ! Cleanup the carma state objects

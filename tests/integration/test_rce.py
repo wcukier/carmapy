@@ -16,15 +16,15 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "carma_enums_mod", "rad_planck",
+MODULES = ["carma_precision_mod", "carma_constants_mod", "carma_enums_mod", "rad_planck",
            "rad_ckopacity", "rad_cloudopt", "rad_rtsolve",
-           "rad_swsolve", "rad_linalg", "rad_rayleigh", "rad_rce"]
+           "rad_swsolve", "rad_linalg", "rad_rayleigh", "rad_rce_types", "rad_rce"]
 
 # Must match carmapy.radiation._CK_MAGIC / _CK_VERSION.
 CK_MAGIC = 0x43524D41434B3031
 CK_VERSION = 1
 
-SIGMA_SB = 5.670374419e-8
+SIGMA_SB = 5.670374419184429e-8
 K_B = 1.380649e-23
 M_PROT = 1.67262192369e-27
 R_GAS = 8.31446261815324
@@ -111,7 +111,7 @@ PROBE_ADIABAT = textwrap.dedent("""\
 
       ! The gradient itself, to separate interpolation from integration.
       do i = 1, n
-        temp(i) = rce_grad_ad(rce, t0, pres(i))
+        temp(i) = rce_grad_table(rce, t0, pres(i))
       end do
       write(32,'(1e26.17)') (temp(i), i = 1, n)
 
@@ -139,7 +139,7 @@ PROBE_KZZ = textwrap.dedent("""\
       implicit none
       type(rce_type) :: rce
       integer :: nz, i, rc, adiabat
-      real(kind=f) :: grav_cgs, rescale
+      real(kind=f) :: grav_cgs, cp_cgs, rescale
       real(kind=f), allocatable :: p(:), pl(:), t(:), fnet(:), kzz(:)
       character(len=256) :: table_path
 
@@ -147,10 +147,13 @@ PROBE_KZZ = textwrap.dedent("""\
       open(unit=32, file='kzz_out.txt', status='replace')
 
       read(31,'(A)') table_path
-      read(31,*) nz, adiabat, rce%t_int, rce%wtmol, grav_cgs, rce%kzz_mixl_scale
+      read(31,*) nz, adiabat, rce%t_int, rce%wtmol, grav_cgs, cp_cgs, &
+                 rce%kzz_mixl_scale
 
-      ! rce%grav is SI; the namelist and the Python reference are both cgs.
+      ! rce%grav and rce%cp are SI; the namelist and the Python reference
+      ! are cgs.
       rce%grav    = grav_cgs * 1.e-2_f
+      rce%cp      = cp_cgs * 1.e-4_f
       rce%nz      = nz
       rce%adiabat = adiabat
       rce%sw_on   = .false.
@@ -190,7 +193,7 @@ PROBE_RUN = textwrap.dedent("""\
       real(kind=f) :: accel, dt_tol, dtau_tol, dtime
       character(len=256) :: ck_path
       real(kind=f), allocatable :: p(:), pl(:), t(:), zc(:), zl(:)
-      real(kind=f), allocatable :: numden(:,:,:), radius(:,:)
+      real(kind=f), allocatable :: pc(:,:,:), met(:), radius(:,:)
       real(kind=f), allocatable :: qext(:,:,:), ssa(:,:,:), asym(:,:,:)
       integer, allocatable :: elem2group(:)
       logical, allocatable :: elem_is_number(:)
@@ -204,7 +207,7 @@ PROBE_RUN = textwrap.dedent("""\
       read(31,*) accel, dt_tol, dtau_tol, dtime
 
       allocate(p(nz), pl(nz+1), t(nz), zc(nz), zl(nz+1))
-      allocate(numden(nz, nelem, nbin), radius(nbin, ngroup))
+      allocate(pc(nz, nbin, nelem), met(nz), radius(nbin, ngroup))
       allocate(qext(nband, nbin, ngroup), ssa(nband, nbin, ngroup), &
                asym(nband, nbin, ngroup))
       allocate(elem2group(nelem), elem_is_number(nelem))
@@ -215,7 +218,8 @@ PROBE_RUN = textwrap.dedent("""\
       read(31,*) (zl(iz), iz = 1, nz+1)
       read(31,*) (zc(iz), iz = 1, nz)
 
-      numden(:,:,:) = 0._f
+      pc(:,:,:)     = 0._f
+      met(:)        = 1._f
       radius(:,:)   = 1.e-5_f
       qext(:,:,:)   = 0._f
       ssa(:,:,:)    = 0._f
@@ -225,15 +229,23 @@ PROBE_RUN = textwrap.dedent("""\
 
       rc = 0
       call rce_init(rce, nz, nbin, ngroup, nband, igridv, trim(ck_path), &
+                    nelem, elem2group, elem_is_number, &
+                    radius, qext, ssa, asym, &
                     t_int, 0._f, 0._f, 0.5_f, 0._f, &
                     cp_cgs, grav_cgs, wtmol, &
                     I_ADIABAT_PARMENTIER, "", I_KZZ_STATIC, 1._f, &
                     accel, dt_tol, dtau_tol, gap_max, rc)
       if (rc < 0) stop "    *** FAILED rce_init ***"
 
+      ! rce_update takes CARMA's state: pressure in dyne/cm^2 and, on a
+      ! Cartesian grid, altitude in cm.
+      p(:)  = p(:)  * 10._f
+      pl(:) = pl(:) * 10._f
+      zc(:) = zc(:) * 100._f
+      zl(:) = zl(:) * 100._f
+
       do istep = 1, nstep
-        call rce_update(rce, dtime, p, pl, t, zc, zl, nelem, numden, &
-                        elem2group, elem_is_number, radius, qext, ssa, asym)
+        call rce_update(rce, dtime, p, pl, t, zc, zl, pc, met, met, met)
       end do
 
       write(32,'(1e26.17)') (t(iz), iz = 1, nz)
@@ -263,7 +275,7 @@ PROBE_JAC = textwrap.dedent("""\
       real(kind=f), allocatable :: p(:), pl(:), t(:), zl(:), dt_in(:), tp(:)
       real(kind=f), allocatable :: radius(:,:)
       real(kind=f), allocatable :: qext(:,:,:), ssa(:,:,:), asym(:,:,:)
-      real(kind=f), allocatable :: f1(:), tn(:), td(:), h0(:), h1(:), pred(:)
+      real(kind=f), allocatable :: f1(:), dtp(:), h0(:), h1(:), pred(:)
 
       open(unit=31, file='jac_case.txt', status='old', action='read')
       open(unit=32, file='jac_out.txt', status='replace')
@@ -276,7 +288,7 @@ PROBE_JAC = textwrap.dedent("""\
       allocate(radius(nbin, ngroup))
       allocate(qext(nband, nbin, ngroup), ssa(nband, nbin, ngroup), &
                asym(nband, nbin, ngroup))
-      allocate(f1(nz+1), tn(nz), td(nz), h0(nz), h1(nz), pred(nz))
+      allocate(f1(nz+1), dtp(nz), h0(nz), h1(nz), pred(nz))
 
       read(31,*) (p(iz),  iz = 1, nz)
       read(31,*) (pl(iz), iz = 1, nz+1)
@@ -291,6 +303,8 @@ PROBE_JAC = textwrap.dedent("""\
 
       rc = 0
       call rce_init(rce, nz, nbin, ngroup, nband, igridv, trim(ck_path), &
+                    1, (/ 1 /), (/ .true. /), &
+                    radius, qext, ssa, asym, &
                     t_int, 0._f, 0._f, 0.5_f, 0._f, &
                     cp_cgs, grav_cgs, wtmol, &
                     I_ADIABAT_PARMENTIER, "", I_KZZ_STATIC, 1._f, &
@@ -302,7 +316,7 @@ PROBE_JAC = textwrap.dedent("""\
       end do
       rce%numden_grp(:,:,:) = 0._f
 
-      call rce_optics_prep(rce, radius, qext, ssa, asym)
+      call rce_optics_prep(rce)
 
       call rce_solve(rce, p, pl, t)
       h0(:) = rce%dtdt(:)
@@ -319,7 +333,7 @@ PROBE_JAC = textwrap.dedent("""\
 
       ! ... against what the solver actually does for that same step.
       tp(:) = t(:) + dt_in(:)
-      call rce_fluxes(rce, p, pl, tp, f1, tn, td)
+      call rce_fluxes(rce, p, pl, tp, f1, dtp)
       f1(1) = rce%fnet(1)
       do iz = 1, nz
         dmass  = (pl(iz) - pl(iz+1)) / (grav_cgs * 1.e-2_f)
@@ -482,7 +496,7 @@ def test_adiabat_matches_python(units_probe, tmp_path_factory):
 
 
 def test_tabulated_adiabat_matches_python(adiabat_probe):
-    """``rce_grad_ad`` / ``rce_integrate_adiabat`` vs ``carmapy.adiabat``.
+    """``rce_grad_table`` / ``rce_integrate_adiabat`` vs ``carmapy.adiabat``.
 
     The gradient must agree to round-off.  The integrated profile is compared
     more loosely: RK4 with a capped step in Fortran, adaptive RK45 in scipy.
@@ -518,8 +532,12 @@ def test_tabulated_adiabat_matches_python(adiabat_probe):
 # eddy diffusion
 # --------------------------------------------------------------------------
 
-def _kzz_case(nz=40, t_int=1200.0, wt_mol=2.2, grav=1e5, f_frac=None):
+def _kzz_case(nz=40, t_int=1200.0, wt_mol=2.2, cp=1.3e8, grav=1e5,
+              f_frac=None):
     """A column for the Kzz probe: pressures [Pa], temperatures, net flux.
+
+    ``cp`` [erg/g/K] is 1.7% off PICASO's ``7/2 * R / wt_mol``, so a Kzz that
+    ignored the run's Cp would fail the comparison.
 
     A Parmentier adiabat with net flux ramping from zero at the base to the
     internal flux at the top, so both branches of the mixing length floor are
@@ -539,7 +557,7 @@ def _kzz_case(nz=40, t_int=1200.0, wt_mol=2.2, grav=1e5, f_frac=None):
         f_frac = np.linspace(0.0, 1.0, nz + 1) ** 2
     fnet = f_frac * SIGMA * t_int**4 * 1e-3
 
-    return dict(nz=nz, t_int=t_int, wt_mol=wt_mol, grav=grav,
+    return dict(nz=nz, t_int=t_int, wt_mol=wt_mol, cp=cp, grav=grav,
                 pl_pa=pl_pa, p_pa=p_pa, t=t, fnet=fnet)
 
 
@@ -551,7 +569,8 @@ def _run_kzz_probe(probe, case, adiabat, mixl_scale=1.0):
         f.write(f"{TABLE_FILE}\n")
         f.write(f"{case['nz']} {ADIABAT_CODES[adiabat]} "
                 f"{float(case['t_int'])!r} {float(case['wt_mol'])!r} "
-                f"{float(case['grav'])!r} {float(mixl_scale)!r}\n")
+                f"{float(case['grav'])!r} {float(case['cp'])!r} "
+                f"{float(mixl_scale)!r}\n")
         f.write(_fmt(case["p_pa"]))
         f.write(_fmt(case["pl_pa"]))
         f.write(_fmt(case["t"]))
@@ -571,7 +590,8 @@ def _kzz_reference(case, adiabat, mixl_scale=1.0):
     return mixing_length_kzz(case["p_pa"] * 10.0, case["t"],
                              case["pl_pa"] * 10.0, case["fnet"],
                              t_int=case["t_int"], wt_mol=case["wt_mol"],
-                             surface_grav=case["grav"], adiabat=adiabat,
+                             cp=case["cp"], surface_grav=case["grav"],
+                             adiabat=adiabat,
                              mixl_scale=mixl_scale, return_rescale=True)
 
 
@@ -611,7 +631,8 @@ def test_kzz_mixl_scale_must_be_positive():
             mixing_length_kzz(case["p_pa"] * 10.0, case["t"],
                               case["pl_pa"] * 10.0, case["fnet"],
                               t_int=case["t_int"], wt_mol=case["wt_mol"],
-                              surface_grav=case["grav"], mixl_scale=bad)
+                              cp=case["cp"], surface_grav=case["grav"],
+                              mixl_scale=bad)
 
 
 def test_kzz_floors_a_radiative_column(kzz_probe):

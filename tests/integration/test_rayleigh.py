@@ -1,5 +1,7 @@
-"""``rad_rayleigh``'s cross-sections against tabulated H2 and He values,
-plus the lambda^-4 scaling and the number-fraction weighted mixture sum.
+"""``rad_rayleigh``'s cross-sections against pyHARP's ``Rayleigh`` opacity.
+
+Skipped unless ``gfortran`` and a pyHARP with ``pyharp.opacity.Rayleigh``
+(2.8 or later) are available.
 """
 import shutil
 import subprocess
@@ -9,11 +11,45 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.fortran_probe
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
 MODULES = ["carma_precision_mod", "rad_rayleigh"]
+
+# The species and opacity pyHARP needs to build its Rayleigh module.
+PYHARP_CONFIG = textwrap.dedent("""\
+    species:
+      - name: H2
+        composition: {H: 2}
+      - name: He
+        composition: {He: 1}
+
+    geometry:
+      cells:
+        nx1: 1
+
+    opacities:
+      rayleigh:
+        type: rayleigh
+        species: [H2, He]
+        nmom: 2
+
+    bands:
+      - name: shortwave
+        range: [1000.0, 40000.0]
+        opacities: [rayleigh]
+        solver: disort
+        nwave: 1
+        nstr: 4
+        flags: lamber,quiet,onlyfl
+""")
+
+# Wavenumbers [cm^-1] across the Sonora bands, 0.268 to 5 um.
+WAVENUMBERS = [37313.4, 25000.0, 20000.0, 14285.7, 10000.0, 5000.0, 2000.0]
+
+# (x_H2, x_He) number fractions; the first is the solar mix rad_rce uses.
+MIXTURES = [(0.86, 0.14), (1.0, 0.0), (0.0, 1.0), (0.5, 0.5)]
 
 PROBE = textwrap.dedent("""\
     program rayleigh_probe
@@ -21,7 +57,7 @@ PROBE = textwrap.dedent("""\
       use rad_rayleigh
       implicit none
       integer :: ncase, i
-      real(kind=f) :: lam, xh2, xhe
+      real(kind=f) :: wn, xh2, xhe
       real(kind=f) :: x(RAY_NSPEC)
 
       open(unit=31, file='ray_case.txt', status='old', action='read')
@@ -29,12 +65,13 @@ PROBE = textwrap.dedent("""\
 
       read(31,*) ncase
       do i = 1, ncase
-        read(31,*) lam, xh2, xhe
+        read(31,*) wn, xh2, xhe
         x(RAY_H2) = xh2
         x(RAY_HE) = xhe
-        write(32,'(3e26.17)') ray_sigma(RAY_H2, lam), &
-                              ray_sigma(RAY_HE, lam), &
-                              ray_sigma_mix(x, lam)
+        ! Wavelength from wavenumber, as rad_rce does.
+        write(32,'(3e26.17)') ray_sigma(RAY_H2, 1._f / wn), &
+                              ray_sigma(RAY_HE, 1._f / wn), &
+                              ray_sigma_mix(x, 1._f / wn)
       end do
 
       close(31)
@@ -62,13 +99,40 @@ def probe(tmp_path_factory):
     return build
 
 
+@pytest.fixture(scope="module")
+def pyharp_rayleigh(tmp_path_factory):
+    """pyHARP's Rayleigh cross-section [cm^2/molecule] of a mixture, as a
+    function of (wavenumbers, x_H2, x_He)."""
+    torch = pytest.importorskip("torch", reason="pyharp extra not installed")
+    pyharp = pytest.importorskip("pyharp", reason="pyharp extra not installed")
+    opacity = pytest.importorskip("pyharp.opacity")
+    if not hasattr(opacity, "Rayleigh"):
+        pytest.skip("this pyHARP has no Rayleigh opacity (needs 2.8 or later)")
+    from pyharp import constants
+
+    cfg = tmp_path_factory.mktemp("pyharp_rayleigh") / "rayleigh.yaml"
+    cfg.write_text(PYHARP_CONFIG)
+    band = pyharp.RadiationOptions.from_yaml(str(cfg)).bands()[0]
+    module = opacity.Rayleigh(band.opacities()["rayleigh"])
+
+    def sigma(wavenumbers, x_h2, x_he):
+        # Concentration in mol/m^3: extinction [1/m] is then the cross-section
+        # in m^2/mol.
+        conc = torch.tensor([[[x_h2, x_he]]], dtype=torch.float64)
+        wn = torch.tensor(wavenumbers, dtype=torch.float64)
+        ext = module.forward(conc, {"wavenumber": wn})[:, 0, 0, 0].numpy()
+        return ext / (constants.Avogadro * 1.0e-4)
+
+    return sigma
+
+
 def _sigma(probe, cases):
-    """cases: list of (wavelength_cm, x_H2, x_He). Returns (n, 3) of
+    """cases: list of (wavenumber_cm-1, x_H2, x_He). Returns (n, 3) of
     [sigma_H2, sigma_He, sigma_mix] in cm^2/molecule."""
     with open(probe / "ray_case.txt", "w") as f:
         f.write(f"{len(cases)}\n")
-        for lam, xh2, xhe in cases:
-            f.write(f"{lam!r} {xh2!r} {xhe!r}\n")
+        for wn, xh2, xhe in cases:
+            f.write(f"{wn!r} {xh2!r} {xhe!r}\n")
 
     subprocess.run(["./rayleigh_probe"], cwd=probe, check=True)
 
@@ -76,57 +140,26 @@ def _sigma(probe, cases):
     return np.array([float(v) for v in tok], dtype=float).reshape(len(cases), 3)
 
 
-def test_h2_against_published_cross_sections(probe):
-    """H2 cross-section at optical wavelengths against the Dalgarno & Williams
-    (1962) series.  The module uses the polarizability form, so a few percent
-    of disagreement is expected.
-    """
-    def dalgarno(lam_cm):
-        a = lam_cm * 1e8                      # cm -> Angstrom
-        return 8.14e-13 / a**4 + 1.28e-6 / a**6 + 1.61 / a**8
+@pytest.mark.parametrize("x_h2,x_he", MIXTURES)
+def test_matches_pyharp(probe, pyharp_rayleigh, x_h2, x_he):
+    """Mixture cross-section equals pyHARP's, across the Sonora bands."""
+    got = _sigma(probe, [(wn, x_h2, x_he) for wn in WAVENUMBERS])[:, 2]
+    ref = pyharp_rayleigh(WAVENUMBERS, x_h2, x_he)
 
-    lams = [0.4e-4, 0.5e-4, 0.7e-4, 1.0e-4]   # 0.4 - 1.0 micron
-    got = _sigma(probe, [(l, 1.0, 0.0) for l in lams])[:, 0]
-
-    for lam, s in zip(lams, got):
-        ref = dalgarno(lam)
-        assert s == pytest.approx(ref, rel=0.10), (
-            f"H2 at {lam*1e4:.2f} um: got {s:.3e}, Dalgarno & Williams {ref:.3e}")
+    np.testing.assert_allclose(got, ref, rtol=1e-12, atol=0.0)
 
 
-def test_helium_is_far_weaker_than_hydrogen(probe):
-    """He's polarizability is ~1/4 of H2's, so its cross-section is ~1/16."""
-    got = _sigma(probe, [(0.5e-4, 1.0, 0.0)])[0]
-    ratio = got[1] / got[0]
-    assert ratio == pytest.approx((0.205 / 0.802) ** 2, rel=1e-6)
-    # Sanity against the absolute scale, ~8.8e-29 cm^2 at 500 nm.
-    assert got[1] == pytest.approx(8.8e-29, rel=0.10)
+def test_species_match_pyharp(probe, pyharp_rayleigh):
+    """Each species alone equals pyHARP's."""
+    got = _sigma(probe, [(wn, 1.0, 0.0) for wn in WAVENUMBERS])
 
-
-def test_lambda_to_the_minus_fourth(probe):
-    """Doubling the wavelength must cut the cross-section by exactly 16."""
-    got = _sigma(probe, [(0.5e-4, 1.0, 0.0), (1.0e-4, 1.0, 0.0)])[:, 0]
-    assert got[0] / got[1] == pytest.approx(16.0, rel=1e-12)
-
-
-def test_mixture_is_the_weighted_sum(probe):
-    """A mixture's cross-section is the number-fraction weighted sum."""
-    x_h2, x_he = 0.86, 0.14
-    got = _sigma(probe, [(0.5e-4, x_h2, x_he)])[0]
-    s_h2, s_he, s_mix = got
-
-    assert s_mix == pytest.approx(x_h2 * s_h2 + x_he * s_he, rel=1e-12)
-    # It must also differ from pure H2.
-    assert abs(s_mix - s_h2) / s_h2 > 0.10
-
-
-def test_pure_helium_is_not_hydrogen(probe):
-    """A composition with no H2 returns helium's cross-section."""
-    got = _sigma(probe, [(0.5e-4, 0.0, 1.0)])[0]
-    assert got[2] == pytest.approx(got[1], rel=1e-12)
+    np.testing.assert_allclose(got[:, 0], pyharp_rayleigh(WAVENUMBERS, 1.0, 0.0),
+                               rtol=1e-12, atol=0.0)
+    np.testing.assert_allclose(got[:, 1], pyharp_rayleigh(WAVENUMBERS, 0.0, 1.0),
+                               rtol=1e-12, atol=0.0)
 
 
 def test_degenerate_inputs_return_zero(probe):
-    """A non-positive wavelength returns zero rather than dividing by it."""
-    got = _sigma(probe, [(0.0, 1.0, 0.0)])[0]
+    """A non-positive wavelength returns zero."""
+    got = _sigma(probe, [(-1.0, 1.0, 0.0)])[0]
     assert np.all(got == 0.0)

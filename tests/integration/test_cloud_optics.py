@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 RT_SRC = REPO_ROOT / "src" / "CARMA" / "source" / "base"
-MODULES = ["carma_precision_mod", "rad_cloudopt"]
+MODULES = ["carma_precision_mod", "carma_constants_mod", "rad_cloudopt"]
 
 PROBE_SRC = textwrap.dedent("""\
     program cloudopt_probe
