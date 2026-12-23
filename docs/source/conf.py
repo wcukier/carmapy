@@ -13,7 +13,11 @@ import glob
 import gzip
 import shutil
 from importlib.metadata import version as _get_version
+from pathlib import Path
 sys.path.insert(0, os.path.abspath('../../src/'))
+sys.path.insert(0, os.path.abspath('..'))
+
+from export_notebooks import export_notebooks as _export_notebooks
 
 
 def _decompress_notebook_data():
@@ -37,6 +41,13 @@ def _decompress_notebook_data():
 
 
 _decompress_notebook_data()
+
+_docs_source_dir = Path(__file__).resolve().parent
+_export_notebooks(
+    notebooks_dir=_docs_source_dir / "notebooks",
+    out_dir=_docs_source_dir / "_generated_notebooks",
+    tutorials_rst=_docs_source_dir / "tutorials.rst",
+)
 
 if os.environ.get("READTHEDOCS") == "True":
     _repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -82,7 +93,12 @@ extensions = ['sphinx.ext.napoleon',
               'nbsphinx']
 
 templates_path = ['_templates']
-exclude_patterns = []
+exclude_patterns = [
+    '_generated_notebooks',
+    'conf.py',
+    'notebooks/README.md',
+    'notebooks/regen_2d.py',
+]
 
 
 # autodoc_default_options = {
@@ -114,6 +130,12 @@ html_theme_options = {
 }
 
 nbsphinx_prolog = """
+{% if env.docname.startswith('notebooks/') %}
 {% set docname = env.doc2path(env.docname, base=None) %}
-.. note::  `Download full notebook here <https://github.com/wcukier/carmapy/tree/main/docs/source/{{ docname }}>`_
+{% set nb_stem = env.docname.split('/')[-1] %}
+.. note::
+   Download this tutorial as a Jupyter notebook (:download:`{{ nb_stem }}.ipynb </_generated_notebooks/{{ nb_stem }}.ipynb>`),
+   download :download:`all tutorials (.zip) </_generated_notebooks/carmapy_tutorials.zip>`,
+   or view the `Jupytext source on GitHub <https://github.com/wcukier/carmapy/blob/main/docs/source/{{ docname }}>`_.
+{% endif %}
 """

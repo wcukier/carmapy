@@ -37,6 +37,7 @@ TODO.md
 # at doc-build time by docs/source/conf.py. Ignore the raw decompressed copies.
 docs/source/notebooks/my_first_carma/my_first_carma.txt
 docs/source/notebooks/my_first_carma/rates_my_first_carma.txt
+docs/source/_generated_notebooks/
 
 docs/source/notebooks/2d_carmapy/picaso_outputs/**
 docs/source/notebooks/output.log
@@ -56,3 +57,4 @@ bd_1000k/**
 **/*_user.dat
 src/carmapy/carmapy.exe.*
 sonora_2020_feh+000_co_100.data.196.tar.gz
+.comments/**

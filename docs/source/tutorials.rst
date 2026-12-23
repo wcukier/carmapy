@@ -1,6 +1,11 @@
 Tutorials
 ======================
 
+.. note::
+   Download :download:`all tutorial notebooks (.zip) </_generated_notebooks/carmapy_tutorials.zip>`
+   (Jupyter ``.ipynb`` format), or download individual ``.ipynb`` files from
+   the top of each tutorial page.
+
 
 The Basics
 ----------
