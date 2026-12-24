@@ -1211,7 +1211,16 @@ class Carma:
             self._citation["2d"] = True
 
         path = self.name
-        
+        path_end = os.path.basename(os.path.normpath(path))
+
+        if self.restart:
+            restart_path = os.path.join(path, path_end + "_restart.dat")
+            if not os.path.isfile(restart_path) or os.path.getsize(restart_path) == 0:
+                raise FileNotFoundError(
+                    f"restart={self.restart} requires an existing, non-empty restart "
+                    f"file at '{restart_path}'. Run the simulation with restart=0 first."
+                )
+
         os.makedirs(path, exist_ok=True)
         os.makedirs(os.path.join(path, "inputs"), exist_ok=True)
 
@@ -1227,9 +1236,7 @@ class Carma:
                 raise RuntimeError(
                     f"nthreads={nthreads} requested but carmapy.exe was not built with "
                     "OpenMP. Reinstall with CARMAPY_OPENMP=1."
-                )
-        
-        path_end = os.path.basename(path) 
+                ) 
         
         nml = {
             "io_files": {

@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.abspath('../../src/'))
 sys.path.insert(0, os.path.abspath('..'))
 
 from export_notebooks import export_notebooks as _export_notebooks
+from export_requirements import export_requirements as _export_requirements
 
 
 def _decompress_notebook_data():
@@ -42,11 +43,16 @@ def _decompress_notebook_data():
 
 _decompress_notebook_data()
 
+os.environ.setdefault("CARMAPY_DOCS_BUILD", "1")
+
 _docs_source_dir = Path(__file__).resolve().parent
 _export_notebooks(
     notebooks_dir=_docs_source_dir / "notebooks",
     out_dir=_docs_source_dir / "_generated_notebooks",
-    tutorials_rst=_docs_source_dir / "tutorials.rst",
+)
+_export_requirements(
+    pyproject_path=_docs_source_dir.parent.parent / "pyproject.toml",
+    out_path=_docs_source_dir / "requirements.rst",
 )
 
 if os.environ.get("READTHEDOCS") == "True":
@@ -131,11 +137,37 @@ html_theme_options = {
 
 nbsphinx_prolog = """
 {% if env.docname.startswith('notebooks/') %}
-{% set docname = env.doc2path(env.docname, base=None) %}
 {% set nb_stem = env.docname.split('/')[-1] %}
 .. note::
-   Download this tutorial as a Jupyter notebook (:download:`{{ nb_stem }}.ipynb </_generated_notebooks/{{ nb_stem }}.ipynb>`),
-   download :download:`all tutorials (.zip) </_generated_notebooks/carmapy_tutorials.zip>`,
-   or view the `Jupytext source on GitHub <https://github.com/wcukier/carmapy/blob/main/docs/source/{{ docname }}>`_.
+   Download this tutorial as a Jupyter notebook: :download:`{{ nb_stem }}.ipynb </_generated_notebooks/{{ nb_stem }}.ipynb>`
 {% endif %}
 """
+
+# Pages that remain in the sidebar toctree but are skipped when stepping
+# through the documentation with the bottom previous/next arrows.
+_SKIP_IN_ARROWS = {"requirements"}
+
+
+def _skip_pages_in_prev_next(app, pagename, templatename, context, doctree):
+    relations = getattr(app.builder, "relations", None)
+    if not relations or pagename not in relations:
+        return
+    titles = app.env.titles
+    for key, idx in (("prev", 1), ("next", 2)):
+        target = relations[pagename][idx]
+        if target not in _SKIP_IN_ARROWS:
+            continue
+        while target in _SKIP_IN_ARROWS:
+            rel = relations.get(target)
+            target = rel[idx] if rel else None
+        if target and target in titles:
+            context[key] = {
+                "link": app.builder.get_relative_uri(pagename, target),
+                "title": app.builder.render_partial(titles[target])["title"],
+            }
+        else:
+            context[key] = None
+
+
+def setup(app):
+    app.connect("html-page-context", _skip_pages_in_prev_next)

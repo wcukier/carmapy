@@ -38,6 +38,7 @@ TODO.md
 docs/source/notebooks/my_first_carma/my_first_carma.txt
 docs/source/notebooks/my_first_carma/rates_my_first_carma.txt
 docs/source/_generated_notebooks/
+docs/source/requirements.rst
 
 docs/source/notebooks/2d_carmapy/picaso_outputs/**
 docs/source/notebooks/output.log

@@ -153,3 +153,34 @@ def test_run_raises_without_surface_grav(tmp_path):
     # surface_grav not set
     with pytest.raises(RuntimeError):
         c.run()
+
+
+@pytest.mark.unit
+def test_run_restart_raises_without_restart_file(ready_carma):
+    c = ready_carma
+    c.restart = 1
+    with pytest.raises(FileNotFoundError, match="_restart.dat"):
+        c.run(suppress_output=True)
+
+
+@pytest.mark.unit
+def test_run_restart_raises_on_empty_restart_file(ready_carma):
+    c = ready_carma
+    os.makedirs(c.name, exist_ok=True)
+    open(os.path.join(c.name, "run_test_restart.dat"), "wb").close()
+    c.restart = 1
+    with pytest.raises(FileNotFoundError, match="_restart.dat"):
+        c.run(suppress_output=True)
+
+
+@pytest.mark.unit
+def test_run_restart_proceeds_with_nonempty_restart_file(ready_carma):
+    c = ready_carma
+    os.makedirs(c.name, exist_ok=True)
+    with open(os.path.join(c.name, "run_test_restart.dat"), "wb") as f:
+        f.write(b"dummy-restart-state")
+    c.restart = 1
+    with patch("subprocess.Popen", _mock_popen()), patch("shutil.copy"):
+        c.run(suppress_output=True)
+    nml = f90nml.read(os.path.join(c.name, "inputs", "input.nml"))
+    assert nml["input_params"]["irestart"] == 1

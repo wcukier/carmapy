@@ -12,7 +12,8 @@ To install with pip simply write::
    pip install carmapy
 
 Assuming you are on a common operating system, this should work and all 
-dependencies should automatically be installed for you.
+dependencies should automatically be installed for you. See :doc:`requirements`
+for the full list of dependencies.
 
 Installation with git
 ---------------------
@@ -58,4 +59,10 @@ To test that carmapy is installed correctly you can run the following python cod
    carma = carmapy.example.example_carma("test")
    carma.run()
 
-if everything is running correctly, a directory named "test" should have been created in the directory where you ran this code.  Additionally you should see that the model began running as it prints its current timestep—you may stop the run once you see it is running but if you let it run uninterrupted, the code should finish running in a few minutes.  Feel free to delete the "test" directory once you are sure everything is running correctly
+if everything is running correctly, a directory named "test" should have been created in the directory where you ran this code.  Additionally you should see that the model began running as it prints its current timestep—you may stop the run once you see it is running but if you let it run uninterrupted, the code should finish running in a few seconds.  Feel free to delete the "test" directory once you are sure everything is running correctly
+
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+
+   requirements

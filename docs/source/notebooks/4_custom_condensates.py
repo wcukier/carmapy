@@ -15,7 +15,7 @@
 # %% {"nbsphinx": "hidden"}
 import os
 import carmapy as _cm
-if os.environ.get("RUN_CARMA") != "True":
+if os.environ.get("CARMAPY_DOCS_BUILD") == "1" and os.environ.get("RUN_CARMA") != "True":
     _orig = _cm.Carma.run
     def _rtd_run(self, *a, suppress_output=False, **kw):
         if suppress_output:
