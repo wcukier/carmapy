@@ -32,7 +32,7 @@ build:
       - pip install .
       - git clone https://github.com/natashabatalha/picaso.git
       - cd picaso && pip install .
-      - cd picaso/reference/opacities && curl -fL --retry 5 --retry-delay 15 -A 'carmapy-docs (https://github.com/wcukier/carmapy)' -o opacities.db.tar.gz 'https://zenodo.org/records/14861730/files/opacities_0.3_15_R15000.db.tar.gz?download=1'
+      - cd picaso/reference/opacities && curl -fL --retry 5 --retry-delay 15 -A "carmapy-docs (https://github.com/wcukier/carmapy)" -o opacities.db.tar.gz "https://zenodo.org/records/14861730/files/opacities_0.3_15_R15000.db.tar.gz?download=1"
       - cd picaso/reference/opacities && tar -xvzf opacities.db.tar.gz
       - cd picaso/reference/opacities && mv opacities_0.3_15_R15000.db opacities.db
       - cd picaso/reference && export picaso_refdata=`pwd`
